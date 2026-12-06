@@ -28,8 +28,17 @@ void InverseGlobalBin(int globalBin, int nBinsY, int &ix, int &iy)
 	iy = g % nBinsY + 1;
 }
 
-void getDijets(string infile = "/sphenix/tg/tg01/jets/jpark4/Run25OO/TTrees/SkimmedTrees/outree_skimjet_MC_inclusive_merged.root", string outfile = "output.root", bool ismc = true, bool usetotalcaloreweight = false, int sample_count_threshold = 0, bool useprior = false, double min_column_entries = 50)
+void getDijets(string infile = "/sphenix/tg/tg01/jets/jpark4/Run25OO/TTrees/SkimmedTrees/outree_skimjet_MC_inclusive_merged.root", string outfile = "output.root", bool ismc = true, bool usetotalcaloreweight = false, int sample_count_threshold = 0, bool useprior = false, double min_column_entries = 50, double jes_shift = 0, double jer_smear = 0)
 {
+	// Response-matrix systematics (MC only; the nominal JES/JER is already applied upstream in the calibrated
+	// pT branch). Applied per reco jet before the dijet selection, so the reco cuts, measured histograms and
+	// response all see the varied pT. A reco jet's matched truth jet is the closest one within dR < 0.3.
+	//   jes_shift: reco pT += jes_shift * pT_truth (e.g. +0.03 / -0.03 for a +-3% JES variation)
+	//   jer_smear > 0: reco pT += Gaus(0, jer_smear * pT_truth)  (resolution widened by jer_smear in quadrature)
+	//   jer_smear < 0: the residual around the nominal mean response is shrunk so the relative resolution
+	//                  becomes sqrt(sigma_nom^2 - jer_smear^2); sigma_nom(pT_truth, centrality) and the mean
+	//                  are the std dev / mean of h_jet_response in the first-pass hists/histMC.root
+	// Reco jets with no matched truth jet get the JES shift as a fraction of their own pT and no extra JER.
 	// min_column_entries: on the gated passes, a truth (pT1, pT2) cell is only unfolded if its whole response
 	// column has at least this many raw first-pass MC entries in migration cells that pass the per-cell gating.
 	// Matched entries from a truth cell below that are treated as fakes (truth outside the unfolding phase
@@ -89,6 +98,25 @@ void getDijets(string infile = "/sphenix/tg/tg01/jets/jpark4/Run25OO/TTrees/Skim
 			std::exit(1);
 		}
 	}
+
+	// nominal relative jet response (mean, std dev of pT_reco / pT_truth) per (truth pT bin, centrality) from
+	// the first pass, needed to narrow the resolution for jer_smear < 0
+	TH3D *h_jet_response_prev = nullptr;
+	if (ismc && jer_smear < 0)
+	{
+		TFile *fjr = TFile::Open("hists/histMC.root", "READ");
+		if (!fjr || fjr->IsZombie() || !fjr->Get("h_jet_response"))
+		{
+			std::cerr << "ERROR: jer_smear < 0 needs h_jet_response in hists/histMC.root (re-run the first MC pass)" << std::endl;
+			std::exit(1);
+		}
+		h_jet_response_prev = (TH3D *)fjr->Get("h_jet_response");
+		h_jet_response_prev->SetDirectory(nullptr);
+		fjr->Close();
+	}
+	std::cout << "JES shift = " << jes_shift << ", JER smear = " << jer_smear << std::endl;
+	TRandom3 jer_rng(918273u);
+	int nJerClipped = 0;
 
 	// per-(gReco, gTrue, sample) raw MC statistics from the first pass, used to gate response.Fill() on the second pass
 	TH3D *h_sample_counts_prev = nullptr;
@@ -266,6 +294,31 @@ void getDijets(string infile = "/sphenix/tg/tg01/jets/jpark4/Run25OO/TTrees/Skim
 	TH1D *h_mbd_charge_sum = new TH1D("h_mbd_charge_sum", "", 200, 0, 200);
 	TH1D *h_totalcalo_et = new TH1D("h_totalcalo_et", "", 300, 0, 3000);
 	TH1D *h_vz = new TH1D("h_vz", "", 120, -60, 60);
+	// MC: nominal pT_reco / pT_truth of truth-matched reco jets (|eta_truth| < 0.7) vs truth pT and centrality,
+	// filled before any JES/JER variation (used for jer_smear < 0)
+	TH3D *h_jet_response = new TH3D("h_jet_response", ";p_{T}^{truth};p_{T}^{reco}/p_{T}^{truth};centrality", pt_N, 0, 1, 200, 0, 2, cent_N, 0, 1);
+	{
+		std::vector<double> ptb(pt_bins, pt_bins + pt_N + 1), rb(201), cb(cent_bins, cent_bins + cent_N + 1);
+		for (int k = 0; k <= 200; k++)
+			rb[k] = 0.01 * k;
+		h_jet_response->SetBins(pt_N, ptb.data(), 200, rb.data(), cent_N, cb.data());
+	}
+
+	// per (truth pT bin, centrality): nominal mean and std dev of pT_reco / pT_truth, from the first pass
+	std::vector<std::vector<double>> jrMean(cent_N, std::vector<double>(pt_N + 2, 1.)), jrSigma(cent_N, std::vector<double>(pt_N + 2, 0.));
+	if (h_jet_response_prev)
+		for (int ic = 0; ic < cent_N; ic++)
+			for (int ib = 1; ib <= pt_N; ib++)
+			{
+				TH1D *hp = h_jet_response_prev->ProjectionY(Form("_jr_%d_%d", ic, ib), ib, ib, ic + 1, ic + 1);
+				if (hp->GetEntries() > 10)
+				{
+					jrMean[ic][ib] = hp->GetMean();
+					jrSigma[ic][ib] = hp->GetStdDev();
+				}
+				std::cout << "nominal jet response cent " << ic << " pT bin " << ib << ": mean " << jrMean[ic][ib] << " sigma " << jrSigma[ic][ib] << std::endl;
+				delete hp;
+			}
 
 	// only filled in MC
 	TH2D *hTrue2D[cent_N];
@@ -399,6 +452,56 @@ void getDijets(string infile = "/sphenix/tg/tg01/jets/jpark4/Run25OO/TTrees/Skim
 				double wp = hp->GetBinContent(ixp, iyp);
 				if (wp > 0)
 					weight *= wp;
+			}
+		}
+
+		// truth matching of each reco jet, nominal jet response, and the JES / JER systematic variations
+		if (ismc)
+		{
+			for (int j = 0; j < njets; j++)
+			{
+				int jt = -1;
+				float bestdR = 0.3;
+				for (int k = 0; k < ntruthjets; k++)
+				{
+					float dphij = phi[j] - truthphi[k];
+					while (dphij > TMath::Pi())
+						dphij -= 2 * TMath::Pi();
+					while (dphij < -TMath::Pi())
+						dphij += 2 * TMath::Pi();
+					float detaj = eta[j] - trutheta[k];
+					float dRj = sqrt(dphij * dphij + detaj * detaj);
+					if (dRj < bestdR)
+					{
+						bestdR = dRj;
+						jt = k;
+					}
+				}
+				if (jt < 0 || truthpt[jt] <= 0)
+				{
+					ptcalib[j] *= (1. + jes_shift);
+					continue;
+				}
+				double ptt = truthpt[jt];
+				if (fabs(trutheta[jt]) < 0.7)
+					h_jet_response->Fill(ptt, ptcalib[j] / ptt, centbin, weight);
+
+				double ptv = ptcalib[j];
+				if (jer_smear > 0)
+					ptv += jer_rng.Gaus(0, jer_smear * ptt);
+				else if (jer_smear < 0)
+				{
+					int ib = std::min(std::max(h_jet_response->GetXaxis()->FindBin(ptt), 1), pt_N);
+					double mu = jrMean[centbin][ib], sig = jrSigma[centbin][ib];
+					double k2 = sig > 0 ? 1. - (jer_smear * jer_smear) / (sig * sig) : 1.;
+					if (k2 < 0)
+					{
+						k2 = 0;
+						nJerClipped++;
+					}
+					ptv = mu * ptt + (ptv - mu * ptt) * sqrt(k2);
+				}
+				ptcalib[j] = ptv + jes_shift * ptt;
 			}
 		}
 
@@ -789,6 +892,7 @@ void getDijets(string infile = "/sphenix/tg/tg01/jets/jpark4/Run25OO/TTrees/Skim
 	h_mbd_charge_sum->Write();
 	h_totalcalo_et->Write();
 	h_vz->Write();
+	h_jet_response->Write();
 	h_sample_counts->Write();
 
 	for (int i = 0; i < cent_N; i++)
@@ -823,4 +927,7 @@ void getDijets(string infile = "/sphenix/tg/tg01/jets/jpark4/Run25OO/TTrees/Skim
 	}
 
 	h_pt1pt2fake->Write();
+
+	if (jer_smear < 0 && nJerClipped > 0)
+		std::cout << "WARNING: " << nJerClipped << " jets had |jer_smear| >= nominal resolution; their residual was set to the mean response" << std::endl;
 }
