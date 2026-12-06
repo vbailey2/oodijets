@@ -1,0 +1,12 @@
+Universe 	= vanilla
+Executable 	= runmcsys.sh
+notification 	= Never
+Arguments       = $(jes) $(jer) $(tag)
+Output  	= /sphenix/user/vbailey/logs/out/condor_$(tag).out
+Error           = /sphenix/user/vbailey/logs/err/condor_$(tag).err
+Log  		= /tmp/condor_$(tag)_vb.log
+Initialdir  	= /sphenix/user/vbailey/ooanalysis
+request_memory  = 1024MB
+PeriodicHold    =  (NumJobStarts>=1 && JobStatus == 1 && !(ON_EVICT_CHECK_RequestMemory_REQUIREMENTS))
+# one job per JES/JER variation; sysvariations.txt is written by runmcsysall.sh (sizes set there)
+Queue jes, jer, tag from sysvariations.txt
