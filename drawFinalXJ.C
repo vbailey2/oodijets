@@ -211,7 +211,10 @@ void drawFinalXJ(int iter = 3, int refCent = 3)
 		pbot->cd();
 		TH1D *frameb = new TH1D(Form("frame_bot_pt%d", ipt), "", 1, xmin, xmax);
 		frameb->SetDirectory(nullptr);
-		frameb->GetYaxis()->SetRangeUser(0.3, 2.0);
+		if (ipt == 0)
+			frameb->GetYaxis()->SetRangeUser(0.75, 1.5); // lowest pT1 slice: small deviations, zoom in
+		else
+			frameb->GetYaxis()->SetRangeUser(0.3, 2.0);
 		frameb->GetYaxis()->SetTitle(Form("Ratio to %s", cent_str[refCent].c_str()));
 		frameb->GetYaxis()->SetNdivisions(505);
 		frameb->GetYaxis()->SetTitleSize(0.09);
