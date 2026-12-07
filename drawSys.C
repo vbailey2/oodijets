@@ -1,27 +1,29 @@
 #include "sPhenixStyle.h"
 #include "sPhenixStyle.C"
 
-// JES / JER response-matrix systematics on the unfolded xJ distributions.
+// Systematic uncertainties (JES, JER, prior) on the unfolded xJ distributions.
 // Inputs (from rununfolddata.sh and runsysunfold.sh at the same iteration):
 //   hists/projections_unfold_iter<iter>.root            nominal
-//   hists/projections_unfold_<tag>_iter<iter>.root      tag = posJES, negJES, posJER, negJER
+//   hists/projections_unfold_<tag>_iter<iter>.root      tag = posJES, negJES, posJER, negJER, noPrior
+//   (noPrior = unfolded with the response without the pT1-pT2 prior reweighting, i.e. the primer pass)
 // Each pT1 slice is normalized to a unit-integral xJ density. Per bin, the relative deviation of each
 // variation from nominal is (var - nom) / nom; the JES (JER) systematic is the larger |deviation| of its
-// up/down pair, and the total is JES (+) JER in quadrature.
-// Output: plots/sys_jesjer_pt<ipt>_cent<ic>.pdf (xJ with variations on top, variation/nominal below) and
-// hists/sys_jesjer_iter<iter>.root with the relative uncertainties h_sys_{JES,JER,total}_cent<ic> (xJ vs pT1).
-void drawSysJESJER(int iter = 3)
+// up/down pair, the prior systematic is the (one-sided) |deviation| of noPrior, and the total is
+// JES (+) JER (+) prior in quadrature.
+// Output: plots/sys_pt<ipt>_cent<ic>.pdf (xJ with variations on top, variation/nominal below) and
+// hists/sys_iter<iter>.root with the relative uncertainties h_sys_{JES,JER,prior,total}_cent<ic> (xJ vs pT1).
+void drawSys(int iter = 3)
 {
 	SetsPhenixStyle();
 	TH1::SetDefaultSumw2();
 
 	const int ncent = 4;
 	std::string cent_str[ncent] = {"0-20%", "20-40%", "40-60%", "60-80%"};
-	const int nvar = 4;
-	const char *tags[nvar] = {"posJES", "negJES", "posJER", "negJER"};
-	const char *labels[nvar] = {"JES up", "JES down", "JER up", "JER down"};
-	int colors[nvar] = {kRed + 1, kBlue + 1, kGreen + 2, kMagenta + 1};
-	int markers[nvar] = {24, 25, 26, 32};
+	const int nvar = 5;
+	const char *tags[nvar] = {"posJES", "negJES", "posJER", "negJER", "noPrior"};
+	const char *labels[nvar] = {"JES up", "JES down", "JER up", "JER down", "No prior reweight"};
+	int colors[nvar] = {kRed + 1, kBlue + 1, kGreen + 2, kMagenta + 1, kOrange + 7};
+	int markers[nvar] = {24, 25, 26, 32, 27};
 
 	TFile *fnom = TFile::Open(Form("hists/projections_unfold_iter%d.root", iter), "READ");
 	if (!fnom || fnom->IsZombie())
@@ -51,8 +53,9 @@ void drawSysJESJER(int iter = 3)
 
 		TH2F *hJES = (TH2F *)hnom2->Clone(Form("h_sys_JES_cent%d", ic));
 		TH2F *hJER = (TH2F *)hnom2->Clone(Form("h_sys_JER_cent%d", ic));
+		TH2F *hPrior = (TH2F *)hnom2->Clone(Form("h_sys_prior_cent%d", ic));
 		TH2F *hTot = (TH2F *)hnom2->Clone(Form("h_sys_total_cent%d", ic));
-		for (TH2F *h : {hJES, hJER, hTot})
+		for (TH2F *h : {hJES, hJER, hPrior, hTot})
 		{
 			h->Reset();
 			h->SetDirectory(nullptr);
@@ -96,9 +99,11 @@ void drawSysJESJER(int iter = 3)
 					dev[v] = fabs(hratio[v]->GetBinContent(ix) - 1.);
 				double jes = std::max(dev[0], dev[1]);
 				double jer = std::max(dev[2], dev[3]);
+				double prior = dev[4];
 				hJES->SetBinContent(ix, ipt + 1, jes);
 				hJER->SetBinContent(ix, ipt + 1, jer);
-				hTot->SetBinContent(ix, ipt + 1, std::sqrt(jes * jes + jer * jer));
+				hPrior->SetBinContent(ix, ipt + 1, prior);
+				hTot->SetBinContent(ix, ipt + 1, std::sqrt(jes * jes + jer * jer + prior * prior));
 			}
 
 			// draw: xJ with nominal + variations (top), variation / nominal with the total band (bottom)
@@ -120,7 +125,7 @@ void drawSysJESJER(int iter = 3)
 			double ymax = hnom->GetMaximum();
 			for (int v = 0; v < nvar; v++)
 				ymax = std::max(ymax, hvar[v]->GetMaximum());
-			hnom->GetYaxis()->SetRangeUser(0, 1.6 * ymax);
+			hnom->GetYaxis()->SetRangeUser(0, 2.0 * ymax);
 			hnom->GetYaxis()->SetTitle("1/N dN/dx_{J}");
 			hnom->GetYaxis()->SetTitleOffset(1.1);
 			hnom->GetXaxis()->SetLabelSize(0);
@@ -140,7 +145,8 @@ void drawSysJESJER(int iter = 3)
 			leg->AddEntry("", "anti-#it{k}_{#it{t}} #it{R} = 0.4, |#eta| < 0.7", "");
 			leg->AddEntry("", Form("%.1f < p_{T1} < %.1f GeV, iter %d", pt1low, pt1high, iter), "");
 			leg->Draw();
-			TLegend *leg2 = new TLegend(.2, .3, .45, .6);
+			TLegend *leg2 = new TLegend(.68, .52, .94, .9);
+			leg2->SetTextSize(0.035);
 			leg2->SetFillStyle(0);
 			leg2->AddEntry(hnom, "Nominal", "lep");
 			for (int v = 0; v < nvar; v++)
@@ -180,13 +186,13 @@ void drawSysJESJER(int iter = 3)
 				hratio[v]->Draw("P HIST SAME");
 			}
 
-			c->Print(Form("plots/sys_jesjer_pt%d_cent%d.pdf", ipt, ic));
+			c->Print(Form("plots/sys_pt%d_cent%d.pdf", ipt, ic));
 		}
 	}
 
-	TFile *fout = new TFile(Form("hists/sys_jesjer_iter%d.root", iter), "RECREATE");
+	TFile *fout = new TFile(Form("hists/sys_iter%d.root", iter), "RECREATE");
 	for (TH2F *h : hout)
 		h->Write();
 	fout->Close();
-	std::cout << "wrote hists/sys_jesjer_iter" << iter << ".root" << std::endl;
+	std::cout << "wrote hists/sys_iter" << iter << ".root" << std::endl;
 }

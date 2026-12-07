@@ -2,14 +2,16 @@
 #include "sPhenixStyle.C"
 
 // Final unfolded xJ distributions per centrality, and their ratios to the most peripheral class, with
-// statistical (bars: data + response-matrix toys, from unfoldData.C) and JES/JER systematic (boxes)
+// statistical (bars: data + response-matrix toys, from unfoldData.C) and JES/JER/prior systematic (boxes)
 // uncertainties.
 // Inputs (same iteration everywhere):
 //   hists/projections_unfold_iter<iter>.root          nominal (rununfolddata.sh)
-//   hists/projections_unfold_<tag>_iter<iter>.root    tag = posJES, negJES, posJER, negJER (runsysunfold.sh)
+//   hists/projections_unfold_<tag>_iter<iter>.root    tag = posJES, negJES, posJER, negJER, noPrior (runsysunfold.sh)
+//   (noPrior = unfolded with the response without the pT1-pT2 prior reweighting, i.e. the primer pass)
 // Systematics are evaluated directly on each plotted quantity: for every variation the distribution (or the
 // ratio to peripheral) is rebuilt from that variation's own unfold, and per bin
-//   JES = max(|up/nom - 1|, |down/nom - 1|), JER likewise, total = JES (+) JER in quadrature.
+//   JES = max(|up/nom - 1|, |down/nom - 1|), JER likewise, prior = |noPrior/nom - 1| (one-sided),
+//   total = JES (+) JER (+) prior in quadrature.
 // For the ratios this lets the JES/JER shifts that are common to central and peripheral cancel, instead of
 // adding the two classes' systematics in quadrature.
 // Output: plots/xj_final_pt<ipt>.pdf, and hists/final_xj_iter<iter>.root with the per-slice histograms
@@ -23,8 +25,8 @@ void drawFinalXJ(int iter = 3, int refCent = 3)
 	std::string cent_str[ncent] = {"0-20%", "20-40%", "40-60%", "60-80%"};
 	int colors[ncent] = {kBlack, kRed + 1, kBlue + 1, kGreen + 2};
 	int markers[ncent] = {20, 21, 33, 34};
-	const int nvar = 4;
-	const char *tags[nvar] = {"posJES", "negJES", "posJER", "negJER"};
+	const int nvar = 5;
+	const char *tags[nvar] = {"posJES", "negJES", "posJER", "negJER", "noPrior"};
 
 	TFile *fnom = TFile::Open(Form("hists/projections_unfold_iter%d.root", iter), "READ");
 	if (!fnom || fnom->IsZombie())
@@ -62,7 +64,7 @@ void drawFinalXJ(int iter = 3, int refCent = 3)
 			h->Scale(1. / h->Integral(), "width");
 		return h;
 	};
-	// per-bin relative systematic from the four variations of a quantity: JES (+) JER
+	// per-bin relative systematic from the variations of a quantity: JES (+) JER (+) prior
 	auto relSys = [&](TH1D *nom, TH1D *var[nvar], const char *name) -> TH1D *
 	{
 		TH1D *hs = (TH1D *)nom->Clone(name);
@@ -76,8 +78,8 @@ void drawFinalXJ(int iter = 3, int refCent = 3)
 			double dev[nvar];
 			for (int v = 0; v < nvar; v++)
 				dev[v] = fabs(var[v]->GetBinContent(ix) / n - 1.);
-			double jes = std::max(dev[0], dev[1]), jer = std::max(dev[2], dev[3]);
-			hs->SetBinContent(ix, std::sqrt(jes * jes + jer * jer));
+			double jes = std::max(dev[0], dev[1]), jer = std::max(dev[2], dev[3]), prior = dev[4];
+			hs->SetBinContent(ix, std::sqrt(jes * jes + jer * jer + prior * prior));
 		}
 		return hs;
 	};
@@ -204,7 +206,7 @@ void drawFinalXJ(int iter = 3, int refCent = 3)
 		gdummySys->SetFillColorAlpha(kGray + 2, 0.25);
 		gdummySys->SetLineColor(kGray + 2);
 		leg3->AddEntry(hdummyStat, "Stat. (data + response)", "lep");
-		leg3->AddEntry(gdummySys, "Syst. (JES, JER)", "f");
+		leg3->AddEntry(gdummySys, "Syst. (JES, JER, prior)", "f");
 		leg3->Draw();
 
 		// bottom: ratios to peripheral
