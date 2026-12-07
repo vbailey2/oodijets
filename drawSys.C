@@ -8,16 +8,18 @@
 //   (noPrior = unfolded with the response without the pT1-pT2 prior reweighting, i.e. the primer pass)
 //   hists/projections_unfold_iter<iter+-1>.root          iteration variation (nominal response, iter +- 1)
 // Each pT1 slice is normalized to a unit-integral xJ density. Per bin, the relative deviation of each
-// variation from nominal is (var - nom) / nom; the JES (JER) systematic is the larger |deviation| of its
-// up/down pair, the prior systematic is the (one-sided) |deviation| of noPrior, the iteration systematic is
-// the larger |deviation| of iter + 1 and iter - 1, and the total is JES (+) JER (+) prior (+) iter in quadrature.
+// variation from nominal is d = var / nom - 1 (signed). JES, JER and iterations (iter +- 1) are asymmetric:
+// for a pair (a, b), upper = max(0, d_a, d_b) and lower = max(0, -d_a, -d_b) (largest shift each way; both
+// members can push the same way, leaving one side 0). The prior (one variation) is symmetrized: |d_noPrior|.
+// Total upper (lower) = quadrature sum of the upper (lower) components and the prior.
 // Output: plots/sys_pt<ipt>_cent<ic>.pdf (xJ with variations on top, variation/nominal below) and
-// hists/sys_iter<iter>.root with the relative uncertainties h_sys_{JES,JER,prior,iter,total}_cent<ic> (xJ vs pT1).
+// hists/sys_iter<iter>.root with the relative uncertainties (xJ vs pT1, all >= 0) h_sys_prior_cent<ic> and
+// h_sys_{JES,JER,iter,total}_{up,down}_cent<ic>.
 // Ratio to the reference (peripheral) class refCent: the same systematics evaluated on the ratio itself (each
 // variation's central / peripheral vs the nominal one, so shifts common to both classes cancel, as in
 // drawFinalXJ.C). Breakdown plots plots/sys_ratio_breakdown_pt<ipt>_cent<ic>.pdf show the relative
-// uncertainty of each source, the total, and the statistical uncertainty of the ratio; the histograms are
-// h_sysratio_{JES,JER,prior,iter,total,stat}_cent<ic> in the same output file.
+// uncertainty of each source (upper above 0, lower below), the total, and the statistical uncertainty of
+// the ratio; the histograms are h_sysratio_{prior,stat}_cent<ic> and h_sysratio_{JES,JER,iter,total}_{up,down}_cent<ic>.
 void drawSys(int iter = 3, int refCent = 3)
 {
 	SetsPhenixStyle();
@@ -72,12 +74,18 @@ void drawSys(int iter = 3, int refCent = 3)
 		for (int v = 0; v < nvar; v++)
 			hvar2[v] = (TH2F *)fvar[v]->Get(Form("h_xj_%d", ic));
 
-		TH2F *hJES = (TH2F *)hnom2->Clone(Form("h_sys_JES_cent%d", ic));
-		TH2F *hJER = (TH2F *)hnom2->Clone(Form("h_sys_JER_cent%d", ic));
+		// [0] = upper, [1] = lower
+		TH2F *hJES[2], *hJER[2], *hIter[2], *hTot[2];
+		const char *side[2] = {"up", "down"};
+		for (int k = 0; k < 2; k++)
+		{
+			hJES[k] = (TH2F *)hnom2->Clone(Form("h_sys_JES_%s_cent%d", side[k], ic));
+			hJER[k] = (TH2F *)hnom2->Clone(Form("h_sys_JER_%s_cent%d", side[k], ic));
+			hIter[k] = (TH2F *)hnom2->Clone(Form("h_sys_iter_%s_cent%d", side[k], ic));
+			hTot[k] = (TH2F *)hnom2->Clone(Form("h_sys_total_%s_cent%d", side[k], ic));
+		}
 		TH2F *hPrior = (TH2F *)hnom2->Clone(Form("h_sys_prior_cent%d", ic));
-		TH2F *hIter = (TH2F *)hnom2->Clone(Form("h_sys_iter_cent%d", ic));
-		TH2F *hTot = (TH2F *)hnom2->Clone(Form("h_sys_total_cent%d", ic));
-		for (TH2F *h : {hJES, hJER, hPrior, hIter, hTot})
+		for (TH2F *h : {hJES[0], hJES[1], hJER[0], hJER[1], hIter[0], hIter[1], hTot[0], hTot[1], hPrior})
 		{
 			h->Reset();
 			h->SetDirectory(nullptr);
@@ -116,18 +124,26 @@ void drawSys(int iter = 3, int refCent = 3)
 
 			for (int ix = 1; ix <= hnom->GetNbinsX(); ix++)
 			{
-				double dev[nvar];
+				double d[nvar];
 				for (int v = 0; v < nvar; v++)
-					dev[v] = fabs(hratio[v]->GetBinContent(ix) - 1.);
-				double jes = std::max(dev[0], dev[1]);
-				double jer = std::max(dev[2], dev[3]);
-				double prior = dev[4];
-				double iters = std::max(dev[5], dev[6]);
-				hJES->SetBinContent(ix, ipt + 1, jes);
-				hJER->SetBinContent(ix, ipt + 1, jer);
+					d[v] = hratio[v]->GetBinContent(ix) - 1.;
+				double prior = fabs(d[4]);
 				hPrior->SetBinContent(ix, ipt + 1, prior);
-				hIter->SetBinContent(ix, ipt + 1, iters);
-				hTot->SetBinContent(ix, ipt + 1, std::sqrt(jes * jes + jer * jer + prior * prior + iters * iters));
+				double tot2[2] = {prior * prior, prior * prior};
+				TH2F **hpair[3] = {hJES, hJER, hIter};
+				int first[3] = {0, 2, 5};
+				for (int s = 0; s < 3; s++)
+				{
+					int a = first[s];
+					double ud[2] = {std::max({0., d[a], d[a + 1]}), std::max({0., -d[a], -d[a + 1]})};
+					for (int k = 0; k < 2; k++)
+					{
+						hpair[s][k]->SetBinContent(ix, ipt + 1, ud[k]);
+						tot2[k] += ud[k] * ud[k];
+					}
+				}
+				for (int k = 0; k < 2; k++)
+					hTot[k]->SetBinContent(ix, ipt + 1, std::sqrt(tot2[k]));
 			}
 
 			// draw: xJ with nominal + variations (top), variation / nominal with the total band (bottom)
@@ -179,16 +195,19 @@ void drawSys(int iter = 3, int refCent = 3)
 			leg2->Draw();
 
 			pbot->cd();
+			// frame for the ratio panel, and the asymmetric total band around 1
 			TH1D *hband = (TH1D *)hnom->Clone(Form("h_band_cent%d_pt%d", ic, ipt));
 			hband->SetDirectory(nullptr);
+			hband->Reset();
+			TGraphAsymmErrors *gband = new TGraphAsymmErrors();
 			for (int ix = 1; ix <= hband->GetNbinsX(); ix++)
 			{
-				hband->SetBinContent(ix, 1.);
-				hband->SetBinError(ix, hTot->GetBinContent(ix, ipt + 1));
+				double hw = 0.5 * hband->GetBinWidth(ix);
+				gband->SetPoint(ix - 1, hband->GetBinCenter(ix), 1.);
+				gband->SetPointError(ix - 1, hw, hw, hTot[1]->GetBinContent(ix, ipt + 1), hTot[0]->GetBinContent(ix, ipt + 1));
 			}
-			hband->SetFillColorAlpha(kGray + 1, 0.5);
-			hband->SetLineColor(kGray + 1);
-			hband->SetMarkerSize(0);
+			gband->SetFillColorAlpha(kGray + 1, 0.5);
+			gband->SetLineColor(kGray + 1);
 			hband->GetYaxis()->SetRangeUser(0.7, 1.3);
 			hband->GetYaxis()->SetTitle("Var. / Nom.");
 			hband->GetYaxis()->SetNdivisions(505);
@@ -199,7 +218,8 @@ void drawSys(int iter = 3, int refCent = 3)
 			hband->GetXaxis()->SetTitleSize(0.11);
 			hband->GetXaxis()->SetTitleOffset(0.95);
 			hband->GetXaxis()->SetLabelSize(0.09);
-			hband->Draw("E2");
+			hband->Draw("AXIS");
+			gband->Draw("2 SAME");
 			TLine *l1 = new TLine(hband->GetXaxis()->GetXmin(), 1, hband->GetXaxis()->GetXmax(), 1);
 			l1->SetLineStyle(2);
 			l1->Draw();
@@ -226,7 +246,7 @@ void drawSys(int iter = 3, int refCent = 3)
 	};
 	const int nsrc = 4;
 	const char *srcNames[nsrc] = {"JES", "JER", "prior", "iter"};
-	const char *srcLabels[nsrc] = {"JES", "JER", "Prior", "Iterations (#pm1)"};
+	const char *srcLabels[nsrc] = {"JES", "JER", "Prior (sym.)", "Iterations (#pm1)"};
 	int srcColors[nsrc] = {kRed + 1, kGreen + 2, kOrange + 7, kAzure + 1};
 	TH2F *hxjref = (TH2F *)fnom->Get("h_xj_0");
 	const int nfinalR = hxjref->GetNbinsY();
@@ -234,15 +254,22 @@ void drawSys(int iter = 3, int refCent = 3)
 	{
 		if (ic == refCent)
 			continue;
-		TH2F *hR[nsrc + 2]; // sources, total, stat
-		for (int k = 0; k < nsrc + 2; k++)
-		{
-			const char *nm = k < nsrc ? srcNames[k] : (k == nsrc ? "total" : "stat");
-			hR[k] = (TH2F *)hxjref->Clone(Form("h_sysratio_%s_cent%d", nm, ic));
-			hR[k]->Reset();
-			hR[k]->SetDirectory(nullptr);
-			hout.push_back(hR[k]);
-		}
+		// [source or total][up, down]; the prior is symmetric (saved once), stat is the ratio's stat. uncertainty
+		TH2F *hR[nsrc + 1][2];
+		for (int k = 0; k < nsrc + 1; k++)
+			for (int j = 0; j < 2; j++)
+			{
+				const char *nm = k < nsrc ? srcNames[k] : "total";
+				hR[k][j] = (TH2F *)hxjref->Clone(k == 2 ? Form("h_sysratio_prior_cent%d", ic) : Form("h_sysratio_%s_%s_cent%d", nm, j == 0 ? "up" : "down", ic));
+				hR[k][j]->Reset();
+				hR[k][j]->SetDirectory(nullptr);
+				if (k != 2 || j == 0)
+					hout.push_back(hR[k][j]);
+			}
+		TH2F *hRstat = (TH2F *)hxjref->Clone(Form("h_sysratio_stat_cent%d", ic));
+		hRstat->Reset();
+		hRstat->SetDirectory(nullptr);
+		hout.push_back(hRstat);
 
 		for (int ipt = 0; ipt < nfinalR; ipt++)
 		{
@@ -258,77 +285,98 @@ void drawSys(int iter = 3, int refCent = 3)
 				rvar[v]->Divide(sliceOf(fvar[v], refCent, ipt, Form("r_%sref_cent%d_pt%d", tags[v], ic, ipt)));
 			}
 
-			// relative uncertainties in percent, one TH1D per source for drawing
-			TH1D *hb[nsrc + 2];
-			for (int k = 0; k < nsrc + 2; k++)
-			{
-				hb[k] = (TH1D *)rnom->Clone(Form("hb_%d_cent%d_pt%d", k, ic, ipt));
-				hb[k]->SetDirectory(nullptr);
-				hb[k]->Reset();
-			}
+			// relative uncertainties in percent for drawing: [source or total][0 = upper (> 0), 1 = lower (< 0)],
+			// plus +- stat
+			TH1D *hb[nsrc + 1][2], *hbs[2];
+			for (int k = 0; k <= nsrc + 1; k++)
+				for (int j = 0; j < 2; j++)
+				{
+					TH1D *h = (TH1D *)rnom->Clone(Form("hb_%d_%d_cent%d_pt%d", k, j, ic, ipt));
+					h->SetDirectory(nullptr);
+					h->Reset();
+					if (k <= nsrc)
+						hb[k][j] = h;
+					else
+						hbs[j] = h;
+				}
 			for (int ix = 1; ix <= rnom->GetNbinsX(); ix++)
 			{
 				double n = rnom->GetBinContent(ix);
 				if (n <= 0)
 					continue;
-				double dev[nvar];
+				double d[nvar];
 				for (int v = 0; v < nvar; v++)
-					dev[v] = fabs(rvar[v]->GetBinContent(ix) / n - 1.);
-				double src[nsrc] = {std::max(dev[0], dev[1]), std::max(dev[2], dev[3]), dev[4], std::max(dev[5], dev[6])};
-				double tot2 = 0;
-				for (int k = 0; k < nsrc; k++)
+					d[v] = rvar[v]->GetBinContent(ix) / n - 1.;
+				// [source][up, down]: JES, JER, prior (symmetrized), iterations
+				double src[nsrc][2] = {{std::max({0., d[0], d[1]}), std::max({0., -d[0], -d[1]})},
+									   {std::max({0., d[2], d[3]}), std::max({0., -d[2], -d[3]})},
+									   {fabs(d[4]), fabs(d[4])},
+									   {std::max({0., d[5], d[6]}), std::max({0., -d[5], -d[6]})}};
+				for (int j = 0; j < 2; j++)
 				{
-					tot2 += src[k] * src[k];
-					hb[k]->SetBinContent(ix, 100. * src[k]);
-					hR[k]->SetBinContent(ix, ipt + 1, src[k]);
+					double tot2 = 0;
+					for (int k = 0; k < nsrc; k++)
+					{
+						tot2 += src[k][j] * src[k][j];
+						hb[k][j]->SetBinContent(ix, (j == 0 ? 100. : -100.) * src[k][j]);
+						hR[k][j]->SetBinContent(ix, ipt + 1, src[k][j]);
+					}
+					hb[nsrc][j]->SetBinContent(ix, (j == 0 ? 100. : -100.) * std::sqrt(tot2));
+					hR[nsrc][j]->SetBinContent(ix, ipt + 1, std::sqrt(tot2));
 				}
 				double stat = rnom->GetBinError(ix) / n;
-				hb[nsrc]->SetBinContent(ix, 100. * std::sqrt(tot2));
-				hb[nsrc + 1]->SetBinContent(ix, 100. * stat);
-				hR[nsrc]->SetBinContent(ix, ipt + 1, std::sqrt(tot2));
-				hR[nsrc + 1]->SetBinContent(ix, ipt + 1, stat);
+				hbs[0]->SetBinContent(ix, 100. * stat);
+				hbs[1]->SetBinContent(ix, -100. * stat);
+				hRstat->SetBinContent(ix, ipt + 1, stat);
 			}
 
 			TCanvas *cb = new TCanvas(Form("c_sysratio_cent%d_pt%d", ic, ipt), "", 700, 600);
 			cb->SetLeftMargin(0.15);
-			double bmax = 0;
-			for (int k = 0; k < nsrc + 2; k++)
-				bmax = std::max(bmax, hb[k]->GetMaximum());
-			TH1D *fr = (TH1D *)hb[nsrc]->Clone(Form("fr_cent%d_pt%d", ic, ipt));
+			double bmax = std::max(hbs[0]->GetMaximum(), std::max(hb[nsrc][0]->GetMaximum(), -hb[nsrc][1]->GetMinimum()));
+			if (bmax <= 0)
+				bmax = 1;
+			TH1D *fr = (TH1D *)hb[nsrc][0]->Clone(Form("fr_cent%d_pt%d", ic, ipt));
 			fr->SetDirectory(nullptr);
 			fr->Reset();
-			fr->GetYaxis()->SetRangeUser(0, 2.4 * bmax);
+			fr->GetYaxis()->SetRangeUser(-1.3 * bmax, 3.2 * bmax);
 			fr->GetYaxis()->SetTitle(Form("Rel. uncertainty on ratio to %s [%%]", cent_str[refCent].c_str()));
 			fr->GetXaxis()->SetTitle("x_{J}");
 			fr->Draw("AXIS");
-			for (int k = 0; k < nsrc; k++)
+			TLine *l0 = new TLine(fr->GetXaxis()->GetXmin(), 0, fr->GetXaxis()->GetXmax(), 0);
+			l0->SetLineStyle(3);
+			l0->Draw();
+			for (int j = 0; j < 2; j++)
 			{
-				hb[k]->SetLineColor(srcColors[k]);
-				hb[k]->SetLineWidth(2);
-				hb[k]->Draw("HIST SAME");
+				for (int k = 0; k < nsrc; k++)
+				{
+					hb[k][j]->SetLineColor(srcColors[k]);
+					hb[k][j]->SetLineWidth(2);
+					hb[k][j]->Draw("HIST SAME");
+				}
+				hb[nsrc][j]->SetLineColor(kBlack);
+				hb[nsrc][j]->SetLineWidth(3);
+				hb[nsrc][j]->Draw("HIST SAME");
+				hbs[j]->SetLineColor(kGray + 2);
+				hbs[j]->SetLineStyle(2);
+				hbs[j]->SetLineWidth(2);
+				hbs[j]->Draw("HIST SAME");
 			}
-			hb[nsrc]->SetLineColor(kBlack);
-			hb[nsrc]->SetLineWidth(3);
-			hb[nsrc]->Draw("HIST SAME");
-			hb[nsrc + 1]->SetLineColor(kGray + 2);
-			hb[nsrc + 1]->SetLineStyle(2);
-			hb[nsrc + 1]->SetLineWidth(2);
-			hb[nsrc + 1]->Draw("HIST SAME");
 
-			TLegend *lb = new TLegend(.19, .66, .55, .92);
+			TLegend *lb = new TLegend(.19, .68, .55, .93);
 			lb->SetFillStyle(0);
 			lb->AddEntry("", "#it{#bf{sPHENIX}} Internal", "");
 			lb->AddEntry("", Form("O+O #sqrt{s_{NN}} = 200 GeV, %s / %s", cent_str[ic].c_str(), cent_str[refCent].c_str()), "");
 			lb->AddEntry("", "anti-#it{k}_{#it{t}} #it{R} = 0.4, |#eta| < 0.7", "");
 			lb->AddEntry("", Form("%.1f < p_{T1} < %.1f GeV, iter %d", pt1low, pt1high, iter), "");
 			lb->Draw();
-			TLegend *lb2 = new TLegend(.68, .36, .93, .64);
+			TLegend *lb2 = new TLegend(.19, .555, .93, .665);
+			lb2->SetNColumns(3);
 			lb2->SetFillStyle(0);
-			lb2->SetTextSize(0.04);
-			lb2->AddEntry(hb[nsrc], "Total syst.", "l");
+			lb2->SetTextSize(0.035);
+			lb2->AddEntry(hb[nsrc][0], "Total syst.", "l");
 			for (int k = 0; k < nsrc; k++)
-				lb2->AddEntry(hb[k], srcLabels[k], "l");
-			lb2->AddEntry(hb[nsrc + 1], "Stat.", "l");
+				lb2->AddEntry(hb[k][0], srcLabels[k], "l");
+			lb2->AddEntry(hbs[0], "Stat.", "l");
 			lb2->Draw();
 
 			cb->Print(Form("plots/sys_ratio_breakdown_pt%d_cent%d.pdf", ipt, ic));

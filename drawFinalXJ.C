@@ -11,12 +11,15 @@
 //   hists/projections_unfold_iter<iter+-1>.root       iteration variation (rununfolddata.sh)
 // Systematics are evaluated directly on each plotted quantity: for every variation the distribution (or the
 // ratio to peripheral) is rebuilt from that variation's own unfold, and per bin
-//   JES = max(|up/nom - 1|, |down/nom - 1|), JER and iterations (iter +- 1) likewise,
-//   prior = |noPrior/nom - 1| (one-sided), total = JES (+) JER (+) prior (+) iter in quadrature.
+//   JES, JER and iterations (iter +- 1) are asymmetric: with signed shifts d = var/nom - 1 of the pair,
+//     upper = max(0, d_a, d_b), lower = max(0, -d_a, -d_b)
+//   (the largest shift in each direction; both members of a pair can push the same way, leaving one side 0),
+//   prior = |noPrior/nom - 1| is symmetrized (one variation only),
+//   total upper (lower) = quadrature sum of the upper (lower) components and the prior.
 // For the ratios this lets the JES/JER shifts that are common to central and peripheral cancel, instead of
 // adding the two classes' systematics in quadrature.
 // Output: plots/xj_final_pt<ipt>.pdf, and hists/final_xj_iter<iter>.root with the per-slice histograms
-// (stat errors) and relative systematics.
+// (stat errors) and relative systematics (*_relsys_up / *_relsys_down, both positive).
 void drawFinalXJ(int iter = 3, int refCent = 3)
 {
 	SetsPhenixStyle();
@@ -77,30 +80,42 @@ void drawFinalXJ(int iter = 3, int refCent = 3)
 			h->Scale(1. / h->Integral(), "width");
 		return h;
 	};
-	// per-bin relative systematic from the variations of a quantity: JES (+) JER (+) prior (+) iterations
-	auto relSys = [&](TH1D *nom, TH1D *var[nvar], const char *name) -> TH1D *
+	// per-bin relative systematic (upper, lower; both >= 0) from the variations of a quantity:
+	// asymmetric JES, JER, iterations (+) symmetrized prior, in quadrature
+	auto relSys = [&](TH1D *nom, TH1D *var[nvar], const char *name) -> std::pair<TH1D *, TH1D *>
 	{
-		TH1D *hs = (TH1D *)nom->Clone(name);
-		hs->SetDirectory(nullptr);
-		hs->Reset();
+		TH1D *hu = (TH1D *)nom->Clone(Form("%s_up", name));
+		TH1D *hd = (TH1D *)nom->Clone(Form("%s_down", name));
+		for (TH1D *h : {hu, hd})
+		{
+			h->SetDirectory(nullptr);
+			h->Reset();
+		}
 		for (int ix = 1; ix <= nom->GetNbinsX(); ix++)
 		{
 			double n = nom->GetBinContent(ix);
 			if (n <= 0)
 				continue;
-			double dev[nvar];
+			double d[nvar];
 			for (int v = 0; v < nvar; v++)
-				dev[v] = fabs(var[v]->GetBinContent(ix) / n - 1.);
-			double jes = std::max(dev[0], dev[1]), jer = std::max(dev[2], dev[3]), prior = dev[4];
-			double iters = std::max(dev[5], dev[6]);
-			hs->SetBinContent(ix, std::sqrt(jes * jes + jer * jer + prior * prior + iters * iters));
+				d[v] = var[v]->GetBinContent(ix) / n - 1.;
+			double up2 = d[4] * d[4], dn2 = d[4] * d[4]; // prior, symmetrized
+			for (int a : {0, 2, 5})						 // JES, JER, iteration pairs (a, a + 1)
+			{
+				double up = std::max({0., d[a], d[a + 1]});
+				double dn = std::max({0., -d[a], -d[a + 1]});
+				up2 += up * up;
+				dn2 += dn * dn;
+			}
+			hu->SetBinContent(ix, std::sqrt(up2));
+			hd->SetBinContent(ix, std::sqrt(dn2));
 		}
-		return hs;
+		return {hu, hd};
 	};
-	// systematic boxes: full bin width, height = value * relative systematic
-	auto sysBoxes = [&](TH1D *h, TH1D *hrel, int color, const char *name) -> TGraphErrors *
+	// systematic boxes: full bin width, from value * (1 - lower) to value * (1 + upper)
+	auto sysBoxes = [&](TH1D *h, std::pair<TH1D *, TH1D *> rel, int color, const char *name) -> TGraphAsymmErrors *
 	{
-		TGraphErrors *g = new TGraphErrors();
+		TGraphAsymmErrors *g = new TGraphAsymmErrors();
 		g->SetName(name);
 		for (int ix = 1; ix <= h->GetNbinsX(); ix++)
 		{
@@ -108,8 +123,9 @@ void drawFinalXJ(int iter = 3, int refCent = 3)
 			if (y <= 0)
 				continue;
 			int ip = g->GetN();
+			double hw = 0.5 * h->GetBinWidth(ix);
 			g->SetPoint(ip, h->GetBinCenter(ix), y);
-			g->SetPointError(ip, 0.5 * h->GetBinWidth(ix), y * hrel->GetBinContent(ix));
+			g->SetPointError(ip, hw, hw, y * rel.second->GetBinContent(ix), y * rel.first->GetBinContent(ix));
 		}
 		g->SetFillColorAlpha(color, 0.25);
 		g->SetLineColor(color);
@@ -131,7 +147,8 @@ void drawFinalXJ(int iter = 3, int refCent = 3)
 		double pt1low = hnom2[0]->GetYaxis()->GetBinLowEdge(ipt + 1);
 		double pt1high = hnom2[0]->GetYaxis()->GetBinUpEdge(ipt + 1);
 
-		TH1D *hnom[ncent], *hvar[nvar][ncent], *hsys[ncent];
+		TH1D *hnom[ncent], *hvar[nvar][ncent];
+		std::pair<TH1D *, TH1D *> hsys[ncent];
 		for (int ic = 0; ic < ncent; ic++)
 		{
 			hnom[ic] = slice(hnom2[ic], ipt, Form("h_xj_final_cent%d_pt%d", ic, ipt));
@@ -141,12 +158,14 @@ void drawFinalXJ(int iter = 3, int refCent = 3)
 			hsys[ic] = relSys(hnom[ic], vv, Form("h_xj_relsys_cent%d_pt%d", ic, ipt));
 			style(hnom[ic], ic);
 			toWrite.push_back(hnom[ic]);
-			toWrite.push_back(hsys[ic]);
+			toWrite.push_back(hsys[ic].first);
+			toWrite.push_back(hsys[ic].second);
 		}
 
 		// ratios to the reference (peripheral) class: stat errors propagated as independent samples,
 		// systematics from the ratio of each variation
-		TH1D *hrat[ncent] = {}, *hratsys[ncent] = {};
+		TH1D *hrat[ncent] = {};
+		std::pair<TH1D *, TH1D *> hratsys[ncent];
 		for (int ic = 0; ic < ncent; ic++)
 		{
 			if (ic == refCent)
@@ -164,7 +183,8 @@ void drawFinalXJ(int iter = 3, int refCent = 3)
 			hratsys[ic] = relSys(hrat[ic], rv, Form("h_xj_ratio_relsys_cent%d_pt%d", ic, ipt));
 			style(hrat[ic], ic);
 			toWrite.push_back(hrat[ic]);
-			toWrite.push_back(hratsys[ic]);
+			toWrite.push_back(hratsys[ic].first);
+			toWrite.push_back(hratsys[ic].second);
 		}
 
 		TCanvas *c = new TCanvas(Form("c_final_pt%d", ipt), "", 700, 800);
@@ -182,7 +202,7 @@ void drawFinalXJ(int iter = 3, int refCent = 3)
 		ptop->cd();
 		double ymax = 0;
 		for (int ic = 0; ic < ncent; ic++)
-			ymax = std::max(ymax, hnom[ic]->GetMaximum() * (1 + hsys[ic]->GetMaximum()));
+			ymax = std::max(ymax, hnom[ic]->GetMaximum() * (1 + hsys[ic].first->GetMaximum()));
 		TH1D *frame = new TH1D(Form("frame_top_pt%d", ipt), "", 1, xmin, xmax);
 		frame->SetDirectory(nullptr);
 		frame->GetYaxis()->SetRangeUser(0, 1.55 * ymax);
