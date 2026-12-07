@@ -2,20 +2,23 @@
 #include "sPhenixStyle.C"
 
 // Final unfolded xJ distributions per centrality, and their ratios to the most peripheral class, with
-// statistical (bars: data + response-matrix toys, from unfoldData.C) and JES/JER/prior/iteration systematic (boxes)
+// statistical (bars: data + response-matrix toys, from unfoldData.C) and JES/JER/prior/iteration/half-closure systematic (boxes)
 // uncertainties.
 // Inputs (same iteration everywhere):
 //   hists/projections_unfold_iter<iter>.root          nominal (rununfolddata.sh)
 //   hists/projections_unfold_<tag>_iter<iter>.root    tag = posJES, negJES, posJER, negJER, noPrior (runsysunfold.sh)
 //   (noPrior = unfolded with the response without the pT1-pT2 prior reweighting, i.e. the primer pass)
 //   hists/projections_unfold_iter<iter+-1>.root       iteration variation (rununfolddata.sh)
+//   hists/projections_unfoldMC_Half_iter<iter>.root   half closure (runsysunfold.sh)
 // Systematics are evaluated directly on each plotted quantity: for every variation the distribution (or the
 // ratio to peripheral) is rebuilt from that variation's own unfold, and per bin
 //   JES, JER and iterations (iter +- 1) are asymmetric: with signed shifts d = var/nom - 1 of the pair,
 //     upper = max(0, d_a, d_b), lower = max(0, -d_a, -d_b)
 //   (the largest shift in each direction; both members of a pair can push the same way, leaving one side 0),
 //   prior = |noPrior/nom - 1| is symmetrized (one variation only),
-//   total upper (lower) = quadrature sum of the upper (lower) components and the prior.
+//   half closure = |unfold_B / truth_B - 1| of the half closure, symmetrized (for the ratios:
+//     |(unfold_c / unfold_ref) / (truth_c / truth_ref) - 1|),
+//   total upper (lower) = quadrature sum of the upper (lower) components, the prior and the half closure.
 // For the ratios this lets the JES/JER shifts that are common to central and peripheral cancel, instead of
 // adding the two classes' systematics in quadrature.
 // Output: plots/xj_final_pt<ipt>.pdf, and hists/final_xj_iter<iter>.root with the per-slice histograms
@@ -61,12 +64,21 @@ void drawFinalXJ(int iter = 3, int refCent = 3)
 		}
 	}
 
-	TH2F *hnom2[ncent], *hvar2[nvar][ncent];
+	TFile *fclos = TFile::Open(Form("hists/projections_unfoldMC_Half_iter%d.root", iter), "READ");
+	if (!fclos || fclos->IsZombie())
+	{
+		std::cerr << "ERROR: cannot open hists/projections_unfoldMC_Half_iter" << iter << ".root (run runsysunfold.sh " << iter << ")" << std::endl;
+		return;
+	}
+
+	TH2F *hnom2[ncent], *hvar2[nvar][ncent], *hclosU2[ncent], *hclosT2[ncent];
 	for (int ic = 0; ic < ncent; ic++)
 	{
 		hnom2[ic] = (TH2F *)fnom->Get(Form("h_xj_%d", ic));
 		for (int v = 0; v < nvar; v++)
 			hvar2[v][ic] = (TH2F *)fvar[v]->Get(Form("h_xj_%d", ic));
+		hclosU2[ic] = (TH2F *)fclos->Get(Form("h_xjunfold_%d", ic));
+		hclosT2[ic] = (TH2F *)fclos->Get(Form("h_xjtrue_%d", ic));
 	}
 	const int nfinal = hnom2[0]->GetNbinsY();
 	const double xmin = hnom2[0]->GetXaxis()->GetXmin(), xmax = hnom2[0]->GetXaxis()->GetXmax();
@@ -81,8 +93,8 @@ void drawFinalXJ(int iter = 3, int refCent = 3)
 		return h;
 	};
 	// per-bin relative systematic (upper, lower; both >= 0) from the variations of a quantity:
-	// asymmetric JES, JER, iterations (+) symmetrized prior, in quadrature
-	auto relSys = [&](TH1D *nom, TH1D *var[nvar], const char *name) -> std::pair<TH1D *, TH1D *>
+	// asymmetric JES, JER, iterations (+) symmetrized prior (+) symmetrized half closure (clU / clT - 1), in quadrature
+	auto relSys = [&](TH1D *nom, TH1D *var[nvar], TH1D *clU, TH1D *clT, const char *name) -> std::pair<TH1D *, TH1D *>
 	{
 		TH1D *hu = (TH1D *)nom->Clone(Form("%s_up", name));
 		TH1D *hd = (TH1D *)nom->Clone(Form("%s_down", name));
@@ -99,7 +111,9 @@ void drawFinalXJ(int iter = 3, int refCent = 3)
 			double d[nvar];
 			for (int v = 0; v < nvar; v++)
 				d[v] = var[v]->GetBinContent(ix) / n - 1.;
-			double up2 = d[4] * d[4], dn2 = d[4] * d[4]; // prior, symmetrized
+			double ct = clT->GetBinContent(ix);
+			double half = ct > 0 ? clU->GetBinContent(ix) / ct - 1. : 0.;
+			double up2 = d[4] * d[4] + half * half, dn2 = up2; // prior and half closure, symmetrized
 			for (int a : {0, 2, 5})						 // JES, JER, iteration pairs (a, a + 1)
 			{
 				double up = std::max({0., d[a], d[a + 1]});
@@ -149,13 +163,16 @@ void drawFinalXJ(int iter = 3, int refCent = 3)
 
 		TH1D *hnom[ncent], *hvar[nvar][ncent];
 		std::pair<TH1D *, TH1D *> hsys[ncent];
+		TH1D *hclosU[ncent], *hclosT[ncent];
 		for (int ic = 0; ic < ncent; ic++)
 		{
 			hnom[ic] = slice(hnom2[ic], ipt, Form("h_xj_final_cent%d_pt%d", ic, ipt));
 			TH1D *vv[nvar];
 			for (int v = 0; v < nvar; v++)
 				vv[v] = hvar[v][ic] = slice(hvar2[v][ic], ipt, Form("h_xj_%s_cent%d_pt%d", tags[v], ic, ipt));
-			hsys[ic] = relSys(hnom[ic], vv, Form("h_xj_relsys_cent%d_pt%d", ic, ipt));
+			hclosU[ic] = slice(hclosU2[ic], ipt, Form("h_closU_cent%d_pt%d", ic, ipt));
+			hclosT[ic] = slice(hclosT2[ic], ipt, Form("h_closT_cent%d_pt%d", ic, ipt));
+			hsys[ic] = relSys(hnom[ic], vv, hclosU[ic], hclosT[ic], Form("h_xj_relsys_cent%d_pt%d", ic, ipt));
 			style(hnom[ic], ic);
 			toWrite.push_back(hnom[ic]);
 			toWrite.push_back(hsys[ic].first);
@@ -180,7 +197,13 @@ void drawFinalXJ(int iter = 3, int refCent = 3)
 				rv[v]->SetDirectory(nullptr);
 				rv[v]->Divide(hvar[v][refCent]);
 			}
-			hratsys[ic] = relSys(hrat[ic], rv, Form("h_xj_ratio_relsys_cent%d_pt%d", ic, ipt));
+			TH1D *rcU = (TH1D *)hclosU[ic]->Clone(Form("h_closratioU_cent%d_pt%d", ic, ipt));
+			TH1D *rcT = (TH1D *)hclosT[ic]->Clone(Form("h_closratioT_cent%d_pt%d", ic, ipt));
+			rcU->SetDirectory(nullptr);
+			rcT->SetDirectory(nullptr);
+			rcU->Divide(hclosU[refCent]);
+			rcT->Divide(hclosT[refCent]);
+			hratsys[ic] = relSys(hrat[ic], rv, rcU, rcT, Form("h_xj_ratio_relsys_cent%d_pt%d", ic, ipt));
 			style(hrat[ic], ic);
 			toWrite.push_back(hrat[ic]);
 			toWrite.push_back(hratsys[ic].first);
@@ -240,7 +263,7 @@ void drawFinalXJ(int iter = 3, int refCent = 3)
 		gdummySys->SetFillColorAlpha(kGray + 2, 0.25);
 		gdummySys->SetLineColor(kGray + 2);
 		leg3->AddEntry(hdummyStat, "Stat. (data + response)", "lep");
-		leg3->AddEntry(gdummySys, "Syst. (JES, JER, prior, iter.)", "f");
+		leg3->AddEntry(gdummySys, "Syst. (JES, JER, prior, iter., closure)", "f");
 		leg3->Draw();
 
 		// bottom: ratios to peripheral

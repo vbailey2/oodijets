@@ -1,25 +1,27 @@
 #include "sPhenixStyle.h"
 #include "sPhenixStyle.C"
 
-// Systematic uncertainties (JES, JER, prior, number of iterations) on the unfolded xJ distributions.
+// Systematic uncertainties (JES, JER, prior, number of iterations, half closure) on the unfolded xJ distributions.
 // Inputs (from rununfolddata.sh and runsysunfold.sh at the same iteration):
 //   hists/projections_unfold_iter<iter>.root            nominal
 //   hists/projections_unfold_<tag>_iter<iter>.root      tag = posJES, negJES, posJER, negJER, noPrior
 //   (noPrior = unfolded with the response without the pT1-pT2 prior reweighting, i.e. the primer pass)
 //   hists/projections_unfold_iter<iter+-1>.root          iteration variation (nominal response, iter +- 1)
+//   hists/projections_unfoldMC_Half_iter<iter>.root      half closure (MC half B unfolded with the half-A response)
 // Each pT1 slice is normalized to a unit-integral xJ density. Per bin, the relative deviation of each
 // variation from nominal is d = var / nom - 1 (signed). JES, JER and iterations (iter +- 1) are asymmetric:
 // for a pair (a, b), upper = max(0, d_a, d_b) and lower = max(0, -d_a, -d_b) (largest shift each way; both
 // members can push the same way, leaving one side 0). The prior (one variation) is symmetrized: |d_noPrior|.
-// Total upper (lower) = quadrature sum of the upper (lower) components and the prior.
+// Half closure (as in danjlis/dijet-unfolding): |unfold_B / truth_B - 1| of the half closure, symmetrized.
+// Total upper (lower) = quadrature sum of the upper (lower) components, the prior and the half closure.
 // Output: plots/sys_pt<ipt>_cent<ic>.pdf (xJ with variations on top, variation/nominal below) and
-// hists/sys_iter<iter>.root with the relative uncertainties (xJ vs pT1, all >= 0) h_sys_prior_cent<ic> and
+// hists/sys_iter<iter>.root with the relative uncertainties (xJ vs pT1, all >= 0) h_sys_{prior,half}_cent<ic> and
 // h_sys_{JES,JER,iter,total}_{up,down}_cent<ic>.
 // Ratio to the reference (peripheral) class refCent: the same systematics evaluated on the ratio itself (each
 // variation's central / peripheral vs the nominal one, so shifts common to both classes cancel, as in
-// drawFinalXJ.C). Breakdown plots plots/sys_ratio_breakdown_pt<ipt>_cent<ic>.pdf show the relative
+// drawFinalXJ.C; half closure: |(unfold_c / unfold_ref) / (truth_c / truth_ref) - 1|). Breakdown plots plots/sys_ratio_breakdown_pt<ipt>_cent<ic>.pdf show the relative
 // uncertainty of each source (upper above 0, lower below), the total, and the statistical uncertainty of
-// the ratio; the histograms are h_sysratio_{prior,stat}_cent<ic> and h_sysratio_{JES,JER,iter,total}_{up,down}_cent<ic>.
+// the ratio; the histograms are h_sysratio_{prior,half,stat}_cent<ic> and h_sysratio_{JES,JER,iter,total}_{up,down}_cent<ic>.
 void drawSys(int iter = 3, int refCent = 3)
 {
 	SetsPhenixStyle();
@@ -65,6 +67,15 @@ void drawSys(int iter = 3, int refCent = 3)
 		}
 	}
 
+
+	// half closure at the same iteration (runsysunfold.sh): MC half B unfolded with the half-A response
+	TFile *fclos = TFile::Open(Form("hists/projections_unfoldMC_Half_iter%d.root", iter), "READ");
+	if (!fclos || fclos->IsZombie())
+	{
+		std::cerr << "ERROR: cannot open hists/projections_unfoldMC_Half_iter" << iter << ".root (run runsysunfold.sh " << iter << ")" << std::endl;
+		return;
+	}
+
 	std::vector<TH2F *> hout;
 
 	for (int ic = 0; ic < ncent; ic++)
@@ -85,7 +96,10 @@ void drawSys(int iter = 3, int refCent = 3)
 			hTot[k] = (TH2F *)hnom2->Clone(Form("h_sys_total_%s_cent%d", side[k], ic));
 		}
 		TH2F *hPrior = (TH2F *)hnom2->Clone(Form("h_sys_prior_cent%d", ic));
-		for (TH2F *h : {hJES[0], hJES[1], hJER[0], hJER[1], hIter[0], hIter[1], hTot[0], hTot[1], hPrior})
+		TH2F *hHalf = (TH2F *)hnom2->Clone(Form("h_sys_half_cent%d", ic));
+		TH2F *hclosU2 = (TH2F *)fclos->Get(Form("h_xjunfold_%d", ic));
+		TH2F *hclosT2 = (TH2F *)fclos->Get(Form("h_xjtrue_%d", ic));
+		for (TH2F *h : {hJES[0], hJES[1], hJER[0], hJER[1], hIter[0], hIter[1], hTot[0], hTot[1], hPrior, hHalf})
 		{
 			h->Reset();
 			h->SetDirectory(nullptr);
@@ -122,6 +136,17 @@ void drawSys(int iter = 3, int refCent = 3)
 				}
 			}
 
+			TH1D *hclosU = project(hclosU2, Form("h_closU_cent%d_pt%d", ic, ipt));
+			TH1D *hclosT = project(hclosT2, Form("h_closT_cent%d_pt%d", ic, ipt));
+			// half closure, drawn as 1 +- |non-closure| in the ratio panel
+			TH1D *hhalfLine[2];
+			for (int k = 0; k < 2; k++)
+			{
+				hhalfLine[k] = (TH1D *)hnom->Clone(Form("h_halfline%d_cent%d_pt%d", k, ic, ipt));
+				hhalfLine[k]->SetDirectory(nullptr);
+				hhalfLine[k]->Reset();
+			}
+
 			for (int ix = 1; ix <= hnom->GetNbinsX(); ix++)
 			{
 				double d[nvar];
@@ -129,7 +154,12 @@ void drawSys(int iter = 3, int refCent = 3)
 					d[v] = hratio[v]->GetBinContent(ix) - 1.;
 				double prior = fabs(d[4]);
 				hPrior->SetBinContent(ix, ipt + 1, prior);
-				double tot2[2] = {prior * prior, prior * prior};
+				double ct = hclosT->GetBinContent(ix);
+				double half = ct > 0 ? fabs(hclosU->GetBinContent(ix) / ct - 1.) : 0.;
+				hHalf->SetBinContent(ix, ipt + 1, half);
+				hhalfLine[0]->SetBinContent(ix, 1. + half);
+				hhalfLine[1]->SetBinContent(ix, 1. - half);
+				double tot2[2] = {prior * prior + half * half, prior * prior + half * half};
 				TH2F **hpair[3] = {hJES, hJER, hIter};
 				int first[3] = {0, 2, 5};
 				for (int s = 0; s < 3; s++)
@@ -165,7 +195,7 @@ void drawSys(int iter = 3, int refCent = 3)
 			double ymax = hnom->GetMaximum();
 			for (int v = 0; v < nvar; v++)
 				ymax = std::max(ymax, hvar[v]->GetMaximum());
-			hnom->GetYaxis()->SetRangeUser(0, 2.4 * ymax);
+			hnom->GetYaxis()->SetRangeUser(0, 2.7 * ymax);
 			hnom->GetYaxis()->SetTitle("1/N dN/dx_{J}");
 			hnom->GetYaxis()->SetTitleOffset(1.1);
 			hnom->GetXaxis()->SetLabelSize(0);
@@ -185,13 +215,14 @@ void drawSys(int iter = 3, int refCent = 3)
 			leg->AddEntry("", "anti-#it{k}_{#it{t}} #it{R} = 0.4, |#eta| < 0.7", "");
 			leg->AddEntry("", Form("%.1f < p_{T1} < %.1f GeV, iter %d", pt1low, pt1high, iter), "");
 			leg->Draw();
-			TLegend *leg2 = new TLegend(.68, .44, .94, .9);
+			TLegend *leg2 = new TLegend(.68, .4, .94, .9);
 			leg2->SetTextSize(0.035);
 			leg2->SetFillStyle(0);
 			hnom->Draw("E1 SAME");
 			leg2->AddEntry(hnom, "Nominal", "lep");
 			for (int v = 0; v < nvar; v++)
 				leg2->AddEntry(hvar[v], labels[v].c_str(), "l");
+			leg2->AddEntry(hhalfLine[0], "Half closure (#pm)", "l");
 			leg2->Draw();
 
 			pbot->cd();
@@ -230,6 +261,13 @@ void drawSys(int iter = 3, int refCent = 3)
 				hratio[v]->SetLineWidth(2);
 				hratio[v]->Draw("HIST SAME");
 			}
+			for (int k = 0; k < 2; k++)
+			{
+				hhalfLine[k]->SetLineColor(kViolet + 1);
+				hhalfLine[k]->SetLineStyle(3);
+				hhalfLine[k]->SetLineWidth(3);
+				hhalfLine[k]->Draw("HIST SAME");
+			}
 
 			c->Print(Form("plots/sys_pt%d_cent%d.pdf", ipt, ic));
 		}
@@ -244,26 +282,29 @@ void drawSys(int iter = 3, int refCent = 3)
 			h->Scale(1. / h->Integral(), "width");
 		return h;
 	};
-	const int nsrc = 4;
-	const char *srcNames[nsrc] = {"JES", "JER", "prior", "iter"};
-	const char *srcLabels[nsrc] = {"JES", "JER", "Prior (sym.)", "Iterations (#pm1)"};
-	int srcColors[nsrc] = {kRed + 1, kGreen + 2, kOrange + 7, kAzure + 1};
+	const int nsrc = 5;
+	const char *srcNames[nsrc] = {"JES", "JER", "prior", "iter", "half"};
+	const char *srcLabels[nsrc] = {"JES", "JER", "Prior (sym.)", "Iterations (#pm1)", "Half closure (sym.)"};
+	int srcColors[nsrc] = {kRed + 1, kGreen + 2, kOrange + 7, kAzure + 1, kViolet + 1};
+	auto isSym = [](int k) { return k == 2 || k == 4; }; // prior, half closure: saved once
 	TH2F *hxjref = (TH2F *)fnom->Get("h_xj_0");
 	const int nfinalR = hxjref->GetNbinsY();
 	for (int ic = 0; ic < ncent; ic++)
 	{
 		if (ic == refCent)
 			continue;
-		// [source or total][up, down]; the prior is symmetric (saved once), stat is the ratio's stat. uncertainty
+		// [source or total][up, down]; prior and half closure are symmetric (saved once), stat is the ratio's stat. uncertainty
 		TH2F *hR[nsrc + 1][2];
 		for (int k = 0; k < nsrc + 1; k++)
 			for (int j = 0; j < 2; j++)
 			{
 				const char *nm = k < nsrc ? srcNames[k] : "total";
-				hR[k][j] = (TH2F *)hxjref->Clone(k == 2 ? Form("h_sysratio_prior_cent%d", ic) : Form("h_sysratio_%s_%s_cent%d", nm, j == 0 ? "up" : "down", ic));
+				hR[k][j] = (TH2F *)hxjref->Clone(isSym(k) ? Form("h_sysratio_%s_cent%d_%d", nm, ic, j) : Form("h_sysratio_%s_%s_cent%d", nm, j == 0 ? "up" : "down", ic));
+				if (isSym(k))
+					hR[k][j]->SetName(Form("h_sysratio_%s_cent%d", nm, ic));
 				hR[k][j]->Reset();
 				hR[k][j]->SetDirectory(nullptr);
-				if (k != 2 || j == 0)
+				if (!isSym(k) || j == 0)
 					hout.push_back(hR[k][j]);
 			}
 		TH2F *hRstat = (TH2F *)hxjref->Clone(Form("h_sysratio_stat_cent%d", ic));
@@ -284,6 +325,19 @@ void drawSys(int iter = 3, int refCent = 3)
 				rvar[v] = sliceOf(fvar[v], ic, ipt, Form("r_%s_cent%d_pt%d", tags[v], ic, ipt));
 				rvar[v]->Divide(sliceOf(fvar[v], refCent, ipt, Form("r_%sref_cent%d_pt%d", tags[v], ic, ipt)));
 			}
+			// half-closure double ratio: (unfold_c / unfold_ref) / (truth_c / truth_ref)
+			auto closSlice = [&](const char *hname, int jc, const char *name) -> TH1D *
+			{
+				TH1D *h = ((TH2F *)fclos->Get(Form("%s_%d", hname, jc)))->ProjectionX(name, ipt + 1, ipt + 1);
+				h->SetDirectory(nullptr);
+				if (h->Integral() > 0)
+					h->Scale(1. / h->Integral(), "width");
+				return h;
+			};
+			TH1D *rclos = closSlice("h_xjunfold", ic, Form("rc_u_cent%d_pt%d", ic, ipt));
+			rclos->Divide(closSlice("h_xjunfold", refCent, Form("rc_uref_cent%d_pt%d", ic, ipt)));
+			TH1D *rclosT = closSlice("h_xjtrue", ic, Form("rc_t_cent%d_pt%d", ic, ipt));
+			rclosT->Divide(closSlice("h_xjtrue", refCent, Form("rc_tref_cent%d_pt%d", ic, ipt)));
 
 			// relative uncertainties in percent for drawing: [source or total][0 = upper (> 0), 1 = lower (< 0)],
 			// plus +- stat
@@ -307,11 +361,14 @@ void drawSys(int iter = 3, int refCent = 3)
 				double d[nvar];
 				for (int v = 0; v < nvar; v++)
 					d[v] = rvar[v]->GetBinContent(ix) / n - 1.;
-				// [source][up, down]: JES, JER, prior (symmetrized), iterations
+				double ctr = rclosT->GetBinContent(ix);
+				double half = ctr > 0 ? fabs(rclos->GetBinContent(ix) / ctr - 1.) : 0.;
+				// [source][up, down]: JES, JER, prior (symmetrized), iterations, half closure (symmetrized)
 				double src[nsrc][2] = {{std::max({0., d[0], d[1]}), std::max({0., -d[0], -d[1]})},
 									   {std::max({0., d[2], d[3]}), std::max({0., -d[2], -d[3]})},
 									   {fabs(d[4]), fabs(d[4])},
-									   {std::max({0., d[5], d[6]}), std::max({0., -d[5], -d[6]})}};
+									   {std::max({0., d[5], d[6]}), std::max({0., -d[5], -d[6]})},
+									   {half, half}};
 				for (int j = 0; j < 2; j++)
 				{
 					double tot2 = 0;
@@ -338,7 +395,7 @@ void drawSys(int iter = 3, int refCent = 3)
 			TH1D *fr = (TH1D *)hb[nsrc][0]->Clone(Form("fr_cent%d_pt%d", ic, ipt));
 			fr->SetDirectory(nullptr);
 			fr->Reset();
-			fr->GetYaxis()->SetRangeUser(-1.3 * bmax, 3.2 * bmax);
+			fr->GetYaxis()->SetRangeUser(-1.3 * bmax, 3.7 * bmax);
 			fr->GetYaxis()->SetTitle(Form("Rel. uncertainty on ratio to %s [%%]", cent_str[refCent].c_str()));
 			fr->GetXaxis()->SetTitle("x_{J}");
 			fr->Draw("AXIS");
@@ -369,7 +426,7 @@ void drawSys(int iter = 3, int refCent = 3)
 			lb->AddEntry("", "anti-#it{k}_{#it{t}} #it{R} = 0.4, |#eta| < 0.7", "");
 			lb->AddEntry("", Form("%.1f < p_{T1} < %.1f GeV, iter %d", pt1low, pt1high, iter), "");
 			lb->Draw();
-			TLegend *lb2 = new TLegend(.19, .555, .93, .665);
+			TLegend *lb2 = new TLegend(.19, .51, .93, .665);
 			lb2->SetNColumns(3);
 			lb2->SetFillStyle(0);
 			lb2->SetTextSize(0.035);

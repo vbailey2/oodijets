@@ -1,5 +1,7 @@
-void projectUnfoldClosure(bool ishalf = 0)
+void projectUnfoldClosure(bool ishalf = 0, const char *outfile = "")
 {
+  // outfile: optional output name (default: hists/projections_unfoldMC[_Half].root); runsysunfold.sh uses it to
+  // keep an iteration-tagged copy of the half closure for the half-closure systematic
   // TFile *f = new TFile("hists/hist-unfoldedMC.root","READ");
   TFile *f = new TFile("hists/hist-unfoldedMC.root", "READ");
   TH3F *h_pt1pt2 = (TH3F *)f->Get("h_pt1pt2");
@@ -187,6 +189,8 @@ void projectUnfoldClosure(bool ishalf = 0)
     outname = "hists/projections_unfoldMC_Half.root";
   else
     outname = "hists/projections_unfoldMC.root";
+  if (outfile && outfile[0])
+    outname = outfile;
   TFile *fout = new TFile(outname.c_str(), "RECREATE");
   for (int i = 0; i < ncent; i++)
   {
