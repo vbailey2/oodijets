@@ -26,7 +26,7 @@
 // replaced by the nominal (zero deviation; its input files are not needed) and is not drawn. Output names are
 // the same whatever the switches, so a run with sources off overwrites the full result.
 void drawSys(int iter = 3, int refCent = 3, bool doJES = true, bool doJER = true, bool doPrior = true,
-			 bool doIter = true, bool doHalf = true)
+			 bool doIter = false, bool doHalf = false)
 {
 	SetsPhenixStyle();
 	TH1::SetDefaultSumw2();
@@ -255,7 +255,7 @@ void drawSys(int iter = 3, int refCent = 3, bool doJES = true, bool doJER = true
 			}
 			gband->SetFillColorAlpha(kGray + 1, 0.5);
 			gband->SetLineColor(kGray + 1);
-			hband->GetYaxis()->SetRangeUser(0.7, 1.3);
+			hband->GetYaxis()->SetRangeUser(0.8, 1.2);
 			hband->GetYaxis()->SetTitle("Var. / Nom.");
 			hband->GetYaxis()->SetNdivisions(505);
 			hband->GetYaxis()->SetTitleSize(0.1);

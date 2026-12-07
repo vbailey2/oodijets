@@ -27,7 +27,7 @@
 // replaced by the nominal (zero deviation; its input files are not needed) and is not drawn. Output names are
 // the same whatever the switches, so a run with sources off overwrites the full result.
 void drawFinalXJ(int iter = 3, int refCent = 3, bool doJES = true, bool doJER = true, bool doPrior = true,
-				 bool doIter = true, bool doHalf = true)
+				 bool doIter = false, bool doHalf = false)
 {
 	SetsPhenixStyle();
 	TH1::SetDefaultSumw2();
