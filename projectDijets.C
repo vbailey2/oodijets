@@ -1,3 +1,8 @@
+// Error propagation in the unsymmetrize step: every dijet is filled as 0.5*w into both (pT1, pT2) and (pT2, pT1),
+// so the two mirror cells hold the same events and are fully correlated -> their errors add linearly, not in
+// quadrature. A diagonal cell receives both 0.5*w fills itself, so its sumw2 is 0.5 w^2 per event instead of w^2
+// -> scale its error by sqrt(2). Exact for directly filled histograms (raw data, MC reco/truth); for unfolded
+// input it is the fully-correlated-mirror approximation (the unfolding also treats mirror cells as independent).
 void projectDijets(const char *infile = "hists/hist-full.root", const char *outfile = "hists/projections.root")
 {
 	TFile *f = new TFile(infile, "READ");
@@ -47,9 +52,12 @@ void projectDijets(const char *infile = "hists/hist-full.root", const char *outf
 				if (ipt1 != ipt2)
 					bincount += h_2D[i]->GetBinContent(ipt2 + 1, ipt1 + 1);
 				float binerr = 0;
-				binerr += h_2D[i]->GetBinError(ipt1 + 1, ipt2 + 1) * h_2D[i]->GetBinError(ipt1 + 1, ipt2 + 1);
-				if (ipt1 != ipt2)
-					binerr += h_2D[i]->GetBinError(ipt2 + 1, ipt1 + 1) * h_2D[i]->GetBinError(ipt2 + 1, ipt1 + 1);
+				{
+					// mirror cells are fully correlated (same events): add errors linearly; diagonal: sqrt(2) (see top)
+					double e1 = h_2D[i]->GetBinError(ipt1 + 1, ipt2 + 1);
+					double e2 = h_2D[i]->GetBinError(ipt2 + 1, ipt1 + 1);
+					binerr = (ipt1 != ipt2) ? (e1 + e2) * (e1 + e2) : 2. * e1 * e1;
+				}
 				h_2D_unsym[i]->SetBinContent(ipt1 + 1, ipt2 + 1, bincount);
 				h_2D_unsym[i]->SetBinError(ipt1 + 1, ipt2 + 1, std::sqrt(binerr));
 			}
