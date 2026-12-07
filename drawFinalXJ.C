@@ -23,7 +23,11 @@
 // adding the two classes' systematics in quadrature.
 // Output: plots/xj_final_pt<ipt>.pdf, and hists/final_xj_iter<iter>.root with the per-slice histograms
 // (stat errors) and relative systematics (*_relsys_up / *_relsys_down, both positive).
-void drawFinalXJ(int iter = 3, int refCent = 3)
+// Switches doJES, doJER, doPrior, doIter, doHalf turn individual sources on/off. A switched-off source is
+// replaced by the nominal (zero deviation; its input files are not needed) and is not drawn. Output names are
+// the same whatever the switches, so a run with sources off overwrites the full result.
+void drawFinalXJ(int iter = 3, int refCent = 3, bool doJES = true, bool doJER = true, bool doPrior = true,
+				 bool doIter = true, bool doHalf = true)
 {
 	SetsPhenixStyle();
 	TH1::SetDefaultSumw2();
@@ -34,6 +38,8 @@ void drawFinalXJ(int iter = 3, int refCent = 3)
 	int markers[ncent] = {20, 21, 33, 34};
 	const int nvar = 7;
 	const char *tags[nvar] = {"posJES", "negJES", "posJER", "negJER", "noPrior", "iterUp", "iterDown"};
+	// source switches: a disabled variation reads the nominal (zero deviation)
+	bool on[nvar] = {doJES, doJES, doJER, doJER, doPrior, doIter, doIter};
 
 	TFile *fnom = TFile::Open(Form("hists/projections_unfold_iter%d.root", iter), "READ");
 	if (!fnom || fnom->IsZombie())
@@ -47,6 +53,11 @@ void drawFinalXJ(int iter = 3, int refCent = 3)
 	TFile *fvar[nvar];
 	for (int v = 0; v < nvar; v++)
 	{
+		if (!on[v])
+		{
+			fvar[v] = fnom;
+			continue;
+		}
 		TString fname;
 		if (TString(tags[v]) == "iterUp")
 			fname = Form("hists/projections_unfold_iter%d.root", iter + 1);
@@ -64,8 +75,8 @@ void drawFinalXJ(int iter = 3, int refCent = 3)
 		}
 	}
 
-	TFile *fclos = TFile::Open(Form("hists/projections_unfoldMC_Half_iter%d.root", iter), "READ");
-	if (!fclos || fclos->IsZombie())
+	TFile *fclos = doHalf ? TFile::Open(Form("hists/projections_unfoldMC_Half_iter%d.root", iter), "READ") : nullptr;
+	if (doHalf && (!fclos || fclos->IsZombie()))
 	{
 		std::cerr << "ERROR: cannot open hists/projections_unfoldMC_Half_iter" << iter << ".root (run runsysunfold.sh " << iter << ")" << std::endl;
 		return;
@@ -77,8 +88,9 @@ void drawFinalXJ(int iter = 3, int refCent = 3)
 		hnom2[ic] = (TH2F *)fnom->Get(Form("h_xj_%d", ic));
 		for (int v = 0; v < nvar; v++)
 			hvar2[v][ic] = (TH2F *)fvar[v]->Get(Form("h_xj_%d", ic));
-		hclosU2[ic] = (TH2F *)fclos->Get(Form("h_xjunfold_%d", ic));
-		hclosT2[ic] = (TH2F *)fclos->Get(Form("h_xjtrue_%d", ic));
+		// half closure off: unfold = truth = nominal -> zero non-closure
+		hclosU2[ic] = fclos ? (TH2F *)fclos->Get(Form("h_xjunfold_%d", ic)) : hnom2[ic];
+		hclosT2[ic] = fclos ? (TH2F *)fclos->Get(Form("h_xjtrue_%d", ic)) : hnom2[ic];
 	}
 	const int nfinal = hnom2[0]->GetNbinsY();
 	const double xmin = hnom2[0]->GetXaxis()->GetXmin(), xmax = hnom2[0]->GetXaxis()->GetXmax();
@@ -263,7 +275,16 @@ void drawFinalXJ(int iter = 3, int refCent = 3)
 		gdummySys->SetFillColorAlpha(kGray + 2, 0.25);
 		gdummySys->SetLineColor(kGray + 2);
 		leg3->AddEntry(hdummyStat, "Stat. (data + response)", "lep");
-		leg3->AddEntry(gdummySys, "Syst. (JES, JER, prior, iter., closure)", "f");
+		std::vector<std::string> srcOn;
+		if (doJES) srcOn.push_back("JES");
+		if (doJER) srcOn.push_back("JER");
+		if (doPrior) srcOn.push_back("prior");
+		if (doIter) srcOn.push_back("iter.");
+		if (doHalf) srcOn.push_back("closure");
+		std::string srcStr;
+		for (size_t k = 0; k < srcOn.size(); k++)
+			srcStr += (k ? ", " : "") + srcOn[k];
+		leg3->AddEntry(gdummySys, srcOn.empty() ? "Syst. (none)" : Form("Syst. (%s)", srcStr.c_str()), "f");
 		leg3->Draw();
 
 		// bottom: ratios to peripheral

@@ -22,7 +22,11 @@
 // drawFinalXJ.C; half closure: |(unfold_c / unfold_ref) / (truth_c / truth_ref) - 1|). Breakdown plots plots/sys_ratio_breakdown_pt<ipt>_cent<ic>.pdf show the relative
 // uncertainty of each source (upper above 0, lower below), the total, and the statistical uncertainty of
 // the ratio; the histograms are h_sysratio_{prior,half,stat}_cent<ic> and h_sysratio_{JES,JER,iter,total}_{up,down}_cent<ic>.
-void drawSys(int iter = 3, int refCent = 3)
+// Switches doJES, doJER, doPrior, doIter, doHalf turn individual sources on/off. A switched-off source is
+// replaced by the nominal (zero deviation; its input files are not needed) and is not drawn. Output names are
+// the same whatever the switches, so a run with sources off overwrites the full result.
+void drawSys(int iter = 3, int refCent = 3, bool doJES = true, bool doJER = true, bool doPrior = true,
+			 bool doIter = true, bool doHalf = true)
 {
 	SetsPhenixStyle();
 	TH1::SetDefaultSumw2();
@@ -37,6 +41,8 @@ void drawSys(int iter = 3, int refCent = 3)
 	// drawn as lines: one color per source, solid = up (or the one-sided variation), dashed = down
 	int colors[nvar] = {kRed + 1, kRed + 1, kGreen + 2, kGreen + 2, kOrange + 7, kAzure + 1, kAzure + 1};
 	int lstyles[nvar] = {1, 2, 1, 2, 1, 1, 2};
+	// source switches: a disabled variation reads the nominal (zero deviation)
+	bool on[nvar] = {doJES, doJES, doJER, doJER, doPrior, doIter, doIter};
 
 	TFile *fnom = TFile::Open(Form("hists/projections_unfold_iter%d.root", iter), "READ");
 	if (!fnom || fnom->IsZombie())
@@ -50,6 +56,11 @@ void drawSys(int iter = 3, int refCent = 3)
 	TFile *fvar[nvar];
 	for (int v = 0; v < nvar; v++)
 	{
+		if (!on[v])
+		{
+			fvar[v] = fnom;
+			continue;
+		}
 		TString fname;
 		if (TString(tags[v]) == "iterUp")
 			fname = Form("hists/projections_unfold_iter%d.root", iter + 1);
@@ -69,8 +80,8 @@ void drawSys(int iter = 3, int refCent = 3)
 
 
 	// half closure at the same iteration (runsysunfold.sh): MC half B unfolded with the half-A response
-	TFile *fclos = TFile::Open(Form("hists/projections_unfoldMC_Half_iter%d.root", iter), "READ");
-	if (!fclos || fclos->IsZombie())
+	TFile *fclos = doHalf ? TFile::Open(Form("hists/projections_unfoldMC_Half_iter%d.root", iter), "READ") : nullptr;
+	if (doHalf && (!fclos || fclos->IsZombie()))
 	{
 		std::cerr << "ERROR: cannot open hists/projections_unfoldMC_Half_iter" << iter << ".root (run runsysunfold.sh " << iter << ")" << std::endl;
 		return;
@@ -97,8 +108,9 @@ void drawSys(int iter = 3, int refCent = 3)
 		}
 		TH2F *hPrior = (TH2F *)hnom2->Clone(Form("h_sys_prior_cent%d", ic));
 		TH2F *hHalf = (TH2F *)hnom2->Clone(Form("h_sys_half_cent%d", ic));
-		TH2F *hclosU2 = (TH2F *)fclos->Get(Form("h_xjunfold_%d", ic));
-		TH2F *hclosT2 = (TH2F *)fclos->Get(Form("h_xjtrue_%d", ic));
+		// half closure off: unfold = truth = nominal -> zero non-closure
+		TH2F *hclosU2 = fclos ? (TH2F *)fclos->Get(Form("h_xjunfold_%d", ic)) : hnom2;
+		TH2F *hclosT2 = fclos ? (TH2F *)fclos->Get(Form("h_xjtrue_%d", ic)) : hnom2;
 		for (TH2F *h : {hJES[0], hJES[1], hJER[0], hJER[1], hIter[0], hIter[1], hTot[0], hTot[1], hPrior, hHalf})
 		{
 			h->Reset();
@@ -202,6 +214,8 @@ void drawSys(int iter = 3, int refCent = 3)
 			hnom->Draw("E1");
 			for (int v = 0; v < nvar; v++)
 			{
+				if (!on[v])
+					continue;
 				hvar[v]->SetLineColor(colors[v]);
 				hvar[v]->SetLineStyle(lstyles[v]);
 				hvar[v]->SetLineWidth(2);
@@ -221,8 +235,10 @@ void drawSys(int iter = 3, int refCent = 3)
 			hnom->Draw("E1 SAME");
 			leg2->AddEntry(hnom, "Nominal", "lep");
 			for (int v = 0; v < nvar; v++)
-				leg2->AddEntry(hvar[v], labels[v].c_str(), "l");
-			leg2->AddEntry(hhalfLine[0], "Half closure (#pm)", "l");
+				if (on[v])
+					leg2->AddEntry(hvar[v], labels[v].c_str(), "l");
+			if (doHalf)
+				leg2->AddEntry(hhalfLine[0], "Half closure (#pm)", "l");
 			leg2->Draw();
 
 			pbot->cd();
@@ -256,12 +272,14 @@ void drawSys(int iter = 3, int refCent = 3)
 			l1->Draw();
 			for (int v = 0; v < nvar; v++)
 			{
+				if (!on[v])
+					continue;
 				hratio[v]->SetLineColor(colors[v]);
 				hratio[v]->SetLineStyle(lstyles[v]);
 				hratio[v]->SetLineWidth(2);
 				hratio[v]->Draw("HIST SAME");
 			}
-			for (int k = 0; k < 2; k++)
+			for (int k = 0; k < 2 && doHalf; k++)
 			{
 				hhalfLine[k]->SetLineColor(kViolet + 1);
 				hhalfLine[k]->SetLineStyle(3);
@@ -287,6 +305,7 @@ void drawSys(int iter = 3, int refCent = 3)
 	const char *srcLabels[nsrc] = {"JES", "JER", "Prior (sym.)", "Iterations (#pm1)", "Half closure (sym.)"};
 	int srcColors[nsrc] = {kRed + 1, kGreen + 2, kOrange + 7, kAzure + 1, kViolet + 1};
 	auto isSym = [](int k) { return k == 2 || k == 4; }; // prior, half closure: saved once
+	bool srcOn[nsrc] = {doJES, doJER, doPrior, doIter, doHalf};
 	TH2F *hxjref = (TH2F *)fnom->Get("h_xj_0");
 	const int nfinalR = hxjref->GetNbinsY();
 	for (int ic = 0; ic < ncent; ic++)
@@ -328,7 +347,9 @@ void drawSys(int iter = 3, int refCent = 3)
 			// half-closure double ratio: (unfold_c / unfold_ref) / (truth_c / truth_ref)
 			auto closSlice = [&](const char *hname, int jc, const char *name) -> TH1D *
 			{
-				TH1D *h = ((TH2F *)fclos->Get(Form("%s_%d", hname, jc)))->ProjectionX(name, ipt + 1, ipt + 1);
+				// half closure off: unfold = truth = nominal -> zero non-closure
+				TH2F *h2c = fclos ? (TH2F *)fclos->Get(Form("%s_%d", hname, jc)) : (TH2F *)fnom->Get(Form("h_xj_%d", jc));
+				TH1D *h = h2c->ProjectionX(name, ipt + 1, ipt + 1);
 				h->SetDirectory(nullptr);
 				if (h->Integral() > 0)
 					h->Scale(1. / h->Integral(), "width");
@@ -406,6 +427,8 @@ void drawSys(int iter = 3, int refCent = 3)
 			{
 				for (int k = 0; k < nsrc; k++)
 				{
+					if (!srcOn[k])
+						continue;
 					hb[k][j]->SetLineColor(srcColors[k]);
 					hb[k][j]->SetLineWidth(2);
 					hb[k][j]->Draw("HIST SAME");
@@ -432,7 +455,8 @@ void drawSys(int iter = 3, int refCent = 3)
 			lb2->SetTextSize(0.035);
 			lb2->AddEntry(hb[nsrc][0], "Total syst.", "l");
 			for (int k = 0; k < nsrc; k++)
-				lb2->AddEntry(hb[k][0], srcLabels[k], "l");
+				if (srcOn[k])
+					lb2->AddEntry(hb[k][0], srcLabels[k], "l");
 			lb2->AddEntry(hbs[0], "Stat.", "l");
 			lb2->Draw();
 
