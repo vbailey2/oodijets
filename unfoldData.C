@@ -16,7 +16,7 @@ void InverseGlobalBin(int globalBin, int nBinsY, int &ix, int &iy)
 // nToys: number of response-matrix toy unfolds for the response-matrix statistical uncertainty
 // (added in quadrature to the data statistical uncertainty); nToys <= 1 disables it
 // mcfile: MC with the response matrix to unfold with; outfile: defaults to hists/hist-unfoldedData_iter<N>.root
-void unfoldData(int nIterations = 2, int nToys = 1000, const char *mcfile = "hists/histMC_reweight.root", const char *outfile = "")
+void unfoldData(int nIterations = 2, int nToys = 200, const char *mcfile = "hists/histMC_reweight.root", const char *outfile = "")
 {
   TH1::SetDefaultSumw2();
   TH2::SetDefaultSumw2();
