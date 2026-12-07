@@ -2,16 +2,17 @@
 #include "sPhenixStyle.C"
 
 // Final unfolded xJ distributions per centrality, and their ratios to the most peripheral class, with
-// statistical (bars: data + response-matrix toys, from unfoldData.C) and JES/JER/prior systematic (boxes)
+// statistical (bars: data + response-matrix toys, from unfoldData.C) and JES/JER/prior/iteration systematic (boxes)
 // uncertainties.
 // Inputs (same iteration everywhere):
 //   hists/projections_unfold_iter<iter>.root          nominal (rununfolddata.sh)
 //   hists/projections_unfold_<tag>_iter<iter>.root    tag = posJES, negJES, posJER, negJER, noPrior (runsysunfold.sh)
 //   (noPrior = unfolded with the response without the pT1-pT2 prior reweighting, i.e. the primer pass)
+//   hists/projections_unfold_iter<iter+-1>.root       iteration variation (rununfolddata.sh)
 // Systematics are evaluated directly on each plotted quantity: for every variation the distribution (or the
 // ratio to peripheral) is rebuilt from that variation's own unfold, and per bin
-//   JES = max(|up/nom - 1|, |down/nom - 1|), JER likewise, prior = |noPrior/nom - 1| (one-sided),
-//   total = JES (+) JER (+) prior in quadrature.
+//   JES = max(|up/nom - 1|, |down/nom - 1|), JER and iterations (iter +- 1) likewise,
+//   prior = |noPrior/nom - 1| (one-sided), total = JES (+) JER (+) prior (+) iter in quadrature.
 // For the ratios this lets the JES/JER shifts that are common to central and peripheral cancel, instead of
 // adding the two classes' systematics in quadrature.
 // Output: plots/xj_final_pt<ipt>.pdf, and hists/final_xj_iter<iter>.root with the per-slice histograms
@@ -25,8 +26,8 @@ void drawFinalXJ(int iter = 3, int refCent = 3)
 	std::string cent_str[ncent] = {"0-20%", "20-40%", "40-60%", "60-80%"};
 	int colors[ncent] = {kBlack, kRed + 1, kBlue + 1, kGreen + 2};
 	int markers[ncent] = {20, 21, 33, 34};
-	const int nvar = 5;
-	const char *tags[nvar] = {"posJES", "negJES", "posJER", "negJER", "noPrior"};
+	const int nvar = 7;
+	const char *tags[nvar] = {"posJES", "negJES", "posJER", "negJER", "noPrior", "iterUp", "iterDown"};
 
 	TFile *fnom = TFile::Open(Form("hists/projections_unfold_iter%d.root", iter), "READ");
 	if (!fnom || fnom->IsZombie())
@@ -34,13 +35,25 @@ void drawFinalXJ(int iter = 3, int refCent = 3)
 		std::cerr << "ERROR: cannot open hists/projections_unfold_iter" << iter << ".root" << std::endl;
 		return;
 	}
+	// iterUp / iterDown are the nominal unfold at iter +- 1 (from rununfolddata.sh); the others come from
+	// runsysunfold.sh. If iter - 1 < 1 there is no iterDown: it is replaced by the nominal (zero deviation),
+	// so the iteration systematic is the one-sided iter + 1 deviation.
 	TFile *fvar[nvar];
 	for (int v = 0; v < nvar; v++)
 	{
-		fvar[v] = TFile::Open(Form("hists/projections_unfold_%s_iter%d.root", tags[v], iter), "READ");
+		TString fname;
+		if (TString(tags[v]) == "iterUp")
+			fname = Form("hists/projections_unfold_iter%d.root", iter + 1);
+		else if (TString(tags[v]) == "iterDown")
+			fname = iter > 1 ? Form("hists/projections_unfold_iter%d.root", iter - 1) : Form("hists/projections_unfold_iter%d.root", iter);
+		else
+			fname = Form("hists/projections_unfold_%s_iter%d.root", tags[v], iter);
+		if (TString(tags[v]) == "iterDown" && iter <= 1)
+			std::cout << "WARNING: iter = " << iter << ", no iter - 1 unfold; iteration systematic is one-sided (iter + 1)" << std::endl;
+		fvar[v] = TFile::Open(fname, "READ");
 		if (!fvar[v] || fvar[v]->IsZombie())
 		{
-			std::cerr << "ERROR: cannot open hists/projections_unfold_" << tags[v] << "_iter" << iter << ".root (run runsysunfold.sh " << iter << ")" << std::endl;
+			std::cerr << "ERROR: cannot open " << fname << " (run " << (TString(tags[v]).BeginsWith("iter") ? "rununfolddata.sh" : Form("runsysunfold.sh %d", iter)) << ")" << std::endl;
 			return;
 		}
 	}
@@ -64,7 +77,7 @@ void drawFinalXJ(int iter = 3, int refCent = 3)
 			h->Scale(1. / h->Integral(), "width");
 		return h;
 	};
-	// per-bin relative systematic from the variations of a quantity: JES (+) JER (+) prior
+	// per-bin relative systematic from the variations of a quantity: JES (+) JER (+) prior (+) iterations
 	auto relSys = [&](TH1D *nom, TH1D *var[nvar], const char *name) -> TH1D *
 	{
 		TH1D *hs = (TH1D *)nom->Clone(name);
@@ -79,7 +92,8 @@ void drawFinalXJ(int iter = 3, int refCent = 3)
 			for (int v = 0; v < nvar; v++)
 				dev[v] = fabs(var[v]->GetBinContent(ix) / n - 1.);
 			double jes = std::max(dev[0], dev[1]), jer = std::max(dev[2], dev[3]), prior = dev[4];
-			hs->SetBinContent(ix, std::sqrt(jes * jes + jer * jer + prior * prior));
+			double iters = std::max(dev[5], dev[6]);
+			hs->SetBinContent(ix, std::sqrt(jes * jes + jer * jer + prior * prior + iters * iters));
 		}
 		return hs;
 	};
@@ -206,7 +220,7 @@ void drawFinalXJ(int iter = 3, int refCent = 3)
 		gdummySys->SetFillColorAlpha(kGray + 2, 0.25);
 		gdummySys->SetLineColor(kGray + 2);
 		leg3->AddEntry(hdummyStat, "Stat. (data + response)", "lep");
-		leg3->AddEntry(gdummySys, "Syst. (JES, JER, prior)", "f");
+		leg3->AddEntry(gdummySys, "Syst. (JES, JER, prior, iter.)", "f");
 		leg3->Draw();
 
 		// bottom: ratios to peripheral
