@@ -286,6 +286,22 @@ void drawSys(int iter = 3, int refCent = 3, bool doJES = true, bool doJER = true
 				hhalfLine[k]->SetLineWidth(3);
 				hhalfLine[k]->Draw("HIST SAME");
 			}
+			// relative statistical uncertainty of the nominal as error bars around 1
+			TH1D *hstatBar = (TH1D *)hnom->Clone(Form("h_statbar_cent%d_pt%d", ic, ipt));
+			hstatBar->SetDirectory(nullptr);
+			for (int ix = 1; ix <= hstatBar->GetNbinsX(); ix++)
+			{
+				double n = hnom->GetBinContent(ix);
+				hstatBar->SetBinContent(ix, 1.);
+				hstatBar->SetBinError(ix, n > 0 ? hnom->GetBinError(ix) / n : 0.);
+			}
+			hstatBar->SetLineColor(kGray + 2);
+			hstatBar->SetLineWidth(2);
+			hstatBar->SetMarkerColor(kGray + 2);
+			hstatBar->SetMarkerStyle(20);
+			hstatBar->SetMarkerSize(0.8);
+			hstatBar->Draw("E1 X0 SAME");
+			leg2->AddEntry(hstatBar, "Stat. (nominal)", "ep");
 
 			c->Print(Form("plots/sys_pt%d_cent%d.pdf", ipt, ic));
 		}
@@ -436,11 +452,21 @@ void drawSys(int iter = 3, int refCent = 3, bool doJES = true, bool doJER = true
 				hb[nsrc][j]->SetLineColor(kBlack);
 				hb[nsrc][j]->SetLineWidth(3);
 				hb[nsrc][j]->Draw("HIST SAME");
-				hbs[j]->SetLineColor(kGray + 2);
-				hbs[j]->SetLineStyle(2);
-				hbs[j]->SetLineWidth(2);
-				hbs[j]->Draw("HIST SAME");
 			}
+			// statistical uncertainty of the ratio as error bars around 0
+			TH1D *hstatBar = (TH1D *)hbs[0]->Clone(Form("hstatbar_cent%d_pt%d", ic, ipt));
+			hstatBar->SetDirectory(nullptr);
+			for (int ix = 1; ix <= hstatBar->GetNbinsX(); ix++)
+			{
+				hstatBar->SetBinError(ix, hbs[0]->GetBinContent(ix));
+				hstatBar->SetBinContent(ix, 0.);
+			}
+			hstatBar->SetLineColor(kGray + 2);
+			hstatBar->SetLineWidth(2);
+			hstatBar->SetMarkerColor(kGray + 2);
+			hstatBar->SetMarkerStyle(20);
+			hstatBar->SetMarkerSize(0.8);
+			hstatBar->Draw("E1 X0 SAME");
 
 			TLegend *lb = new TLegend(.19, .68, .55, .93);
 			lb->SetFillStyle(0);
@@ -457,7 +483,7 @@ void drawSys(int iter = 3, int refCent = 3, bool doJES = true, bool doJER = true
 			for (int k = 0; k < nsrc; k++)
 				if (srcOn[k])
 					lb2->AddEntry(hb[k][0], srcLabels[k], "l");
-			lb2->AddEntry(hbs[0], "Stat.", "l");
+			lb2->AddEntry(hstatBar, "Stat.", "ep");
 			lb2->Draw();
 
 			cb->Print(Form("plots/sys_ratio_breakdown_pt%d_cent%d.pdf", ipt, ic));
