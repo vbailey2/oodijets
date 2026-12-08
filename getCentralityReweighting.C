@@ -1,8 +1,14 @@
 #include "sPhenixStyle.h"
 #include "sPhenixStyle.C"
 
-void drawDataMCRatio(TH1D *h_data, TH1D *h_mc, TH1D *h_ratio, const char *xtitle, const char *outname)
+// xrangeMax > 0 limits the drawn x range (display only: the zoom is undone after printing, so the saved ratio keeps its full axis)
+void drawDataMCRatio(TH1D *h_data, TH1D *h_mc, TH1D *h_ratio, const char *xtitle, const char *outname, double xrangeMax = -1)
 {
+	if (xrangeMax > 0)
+	{
+		h_data->GetXaxis()->SetRangeUser(h_data->GetXaxis()->GetXmin(), xrangeMax);
+		h_ratio->GetXaxis()->SetRangeUser(h_ratio->GetXaxis()->GetXmin(), xrangeMax);
+	}
 	TCanvas *c = new TCanvas(outname, outname, 700, 700);
 
 	TPad *pad1 = new TPad("pad1", "pad1", 0, 0.3, 1, 1.0);
@@ -67,6 +73,8 @@ void drawDataMCRatio(TH1D *h_data, TH1D *h_mc, TH1D *h_ratio, const char *xtitle
 	line->Draw("SAME");
 
 	c->Print(Form("plots/%s.pdf", outname));
+	h_data->GetXaxis()->SetRange();
+	h_ratio->GetXaxis()->SetRange();
 }
 
 void getCentralityReweighting()
@@ -117,7 +125,7 @@ void getCentralityReweighting()
 
 	drawDataMCRatio(h_centrality_data, h_centrality_mc, h_centrality_ratio, "Centrality bin", "datamc_centrality");
 	drawDataMCRatio(h_mbd_charge_sum_data, h_mbd_charge_sum_mc, h_mbd_charge_sum_ratio, "mbd_charge_sum", "datamc_mbd_charge_sum");
-	drawDataMCRatio(h_totalcalo_et_data, h_totalcalo_et_mc, h_totalcalo_et_ratio, "totalcalo_et", "datamc_totalcalo_et");
+	drawDataMCRatio(h_totalcalo_et_data, h_totalcalo_et_mc, h_totalcalo_et_ratio, "totalcalo_et", "datamc_totalcalo_et", 200);
 	drawDataMCRatio(h_vz_data, h_vz_mc, h_vz_ratio, "v_{z} [cm]", "datamc_vz");
 
 	TFile *fout = new TFile("hists/centrality_mbd_reweight.root", "RECREATE");
