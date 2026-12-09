@@ -15,7 +15,8 @@ void InverseGlobalBin(int globalBin, int nBinsY, int &ix, int &iy)
 
 // mcfile: defaults to the fully reweighted MC (totalcalo_et/vz + gating + pT1-pT2 prior, from runmcrwprior.sh);
 // pass "hists/histMC_reweight_primer.root" to check the closure without the prior reweighting
-void unfoldClosure(int nIterations = 1, const char *mcfile = "hists/histMC_reweight.root")
+// outfile: output name (default hists/hist-unfoldedMC.root); runsplitclosure.sh uses it for the random splits
+void unfoldClosure(int nIterations = 1, const char *mcfile = "hists/histMC_reweight.root", const char *outfile = "hists/hist-unfoldedMC.root")
 {
   TH1::SetDefaultSumw2();
   TH2::SetDefaultSumw2();
@@ -133,7 +134,7 @@ void unfoldClosure(int nIterations = 1, const char *mcfile = "hists/histMC_rewei
     }
   }
 
-  TFile *fout = new TFile("hists/hist-unfoldedMC.root", "RECREATE");
+  TFile *fout = new TFile(outfile, "RECREATE");
   h_xj_bins->Write();
   h_pt1pt2->Write();
   for (int ic = 0; ic < cent_N; ic++)

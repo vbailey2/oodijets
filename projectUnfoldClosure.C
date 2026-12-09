@@ -3,12 +3,13 @@
 // quadrature. A diagonal cell receives both 0.5*w fills itself, so its sumw2 is 0.5 w^2 per event instead of w^2
 // -> scale its error by sqrt(2). Exact for directly filled histograms (raw data, MC reco/truth); for unfolded
 // input it is the fully-correlated-mirror approximation (the unfolding also treats mirror cells as independent).
-void projectUnfoldClosure(bool ishalf = 0, const char *outfile = "")
+// infile: the unfoldClosure.C output to project (default hists/hist-unfoldedMC.root)
+void projectUnfoldClosure(bool ishalf = 0, const char *outfile = "", const char *infile = "hists/hist-unfoldedMC.root")
 {
   // outfile: optional output name (default: hists/projections_unfoldMC[_Half].root); runsysunfold.sh uses it to
   // keep an iteration-tagged copy of the half closure for the half-closure systematic
   // TFile *f = new TFile("hists/hist-unfoldedMC.root","READ");
-  TFile *f = new TFile("hists/hist-unfoldedMC.root", "READ");
+  TFile *f = new TFile(infile, "READ");
   TH3F *h_pt1pt2 = (TH3F *)f->Get("h_pt1pt2");
   int ncent = h_pt1pt2->GetNbinsZ();
   TH2F *h_2Dunfold[ncent];

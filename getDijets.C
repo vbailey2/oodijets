@@ -28,7 +28,7 @@ void InverseGlobalBin(int globalBin, int nBinsY, int &ix, int &iy)
 	iy = g % nBinsY + 1;
 }
 
-void getDijets(string infile = "/sphenix/tg/tg01/jets/jpark4/Run25OO/TTrees/SkimmedTrees/outree_skimjet_MC_inclusive_merged.root", string outfile = "output.root", bool ismc = true, bool usetotalcaloreweight = false, int sample_count_threshold = 0, bool useprior = false, double min_column_entries = 50, double jes_shift = 0, double jer_smear = 0)
+void getDijets(string infile = "/sphenix/tg/tg01/jets/jpark4/Run25OO/TTrees/SkimmedTrees/outree_skimjet_MC_inclusive_merged.root", string outfile = "output.root", bool ismc = true, bool usetotalcaloreweight = false, int sample_count_threshold = 0, bool useprior = false, double min_column_entries = 50, double jes_shift = 0, double jer_smear = 0, int split_seed = -1)
 {
 	// Response-matrix systematics (MC only; the nominal JES/JER is already applied upstream in the calibrated
 	// pT branch). Applied per reco jet before the dijet selection, so the reco cuts, measured histograms and
@@ -116,6 +116,12 @@ void getDijets(string infile = "/sphenix/tg/tg01/jets/jpark4/Run25OO/TTrees/Skim
 	}
 	std::cout << "JES shift = " << jes_shift << ", JER smear = " << jer_smear << std::endl;
 	TRandom3 jer_rng(918273u);
+	// half-closure split: split_seed < 0 -> alternating entries (half = i % 2, the nominal split); split_seed >= 0 ->
+	// each entry is assigned to half A or B at random (independent coin flip per entry, reproducible per seed).
+	// Only the A/B histograms and responses depend on it; the full-sample response is unchanged.
+	TRandom3 split_rng(split_seed >= 0 ? 7919u + (unsigned)split_seed : 1u);
+	if (split_seed >= 0)
+		std::cout << "random half-closure split, seed " << split_seed << std::endl;
 	int nJerClipped = 0;
 
 	// per-(gReco, gTrue, sample) raw MC statistics from the first pass, used to gate response.Fill() on the second pass
@@ -390,7 +396,8 @@ void getDijets(string infile = "/sphenix/tg/tg01/jets/jpark4/Run25OO/TTrees/Skim
 	{
 		t->GetEntry(i);
 
-		int half = i % 2;
+		// drawn for every entry before any cut, so the assignment of an entry does not depend on the selection
+		int half = (split_seed < 0) ? i % 2 : (split_rng.Rndm() < 0.5 ? 0 : 1);
 
 		// event level cuts
 		int centbin = FindCentBin(ismc ? (float)centbin_branch_mc : (float)centbin_branch_data);

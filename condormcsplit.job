@@ -1,0 +1,12 @@
+Universe 	= vanilla
+Executable 	= runmcsplit.sh
+notification 	= Never
+Arguments       = $(seed)
+Output  	= /sphenix/user/vbailey/logs/out/condor_split$(seed).out
+Error           = /sphenix/user/vbailey/logs/err/condor_split$(seed).err
+Log  		= /tmp/condor_split$(seed)_vb.log
+Initialdir  	= /sphenix/user/vbailey/ooanalysis
+request_memory  = 1024MB
+PeriodicHold    =  (NumJobStarts>=1 && JobStatus == 1 && !(ON_EVICT_CHECK_RequestMemory_REQUIREMENTS))
+# one job per random split; splitseeds.txt is written by runmcsplitall.sh (number of splits set there)
+Queue seed from splitseeds.txt
