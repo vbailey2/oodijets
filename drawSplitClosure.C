@@ -13,7 +13,9 @@
 // split, but RMS / sqrt(N) is not the uncertainty of the mean (it underestimates it). The mean is quoted against
 // the RMS (how many single-split sigmas it sits from 1) rather than as a significance.
 // The stat error of each split's ratio is the relative error of the unfolded B only (truth B is the same events,
-// strongly correlated with it, so a naive Divide would double count).
+// strongly correlated with it, so a naive Divide would double count). It includes the response-matrix toys when
+// unfoldClosure.C ran with nToys > 1 (the default). Expect the RMS to be somewhat larger than it even so: the
+// splits also fluctuate truth B, which the per-split error does not cover.
 // Inputs: hists/projections_unfoldMC_Half_split<s>_iter<iter>.root, s = 0 .. nsplit-1, and optionally the nominal
 // hists/projections_unfoldMC_Half_iter<iter>.root.
 // Outputs: plots/halfclosure_splits_pt%d.pdf, hists/halfclosure_splits_iter%d.root (mean / rms per cent, pt),

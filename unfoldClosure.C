@@ -1,3 +1,5 @@
+#include "responseToys.h"
+
 int GlobalBin(int ix, int iy, int nBinsY)
 {
   return (ix - 1) * nBinsY + iy;
@@ -16,7 +18,9 @@ void InverseGlobalBin(int globalBin, int nBinsY, int &ix, int &iy)
 // mcfile: defaults to the fully reweighted MC (totalcalo_et/vz + gating + pT1-pT2 prior, from runmcrwprior.sh);
 // pass "hists/histMC_reweight_primer.root" to check the closure without the prior reweighting
 // outfile: output name (default hists/hist-unfoldedMC.root); runsplitclosure.sh uses it for the random splits
-void unfoldClosure(int nIterations = 1, const char *mcfile = "hists/histMC_reweight.root", const char *outfile = "hists/hist-unfoldedMC.root")
+// nToys: response-matrix toy unfolds (responseToys.h, as in unfoldData.C) for the full closure (full response)
+// and the half closure (half-A response), added in quadrature to the pseudo-data stat; nToys <= 1 disables them
+void unfoldClosure(int nIterations = 1, const char *mcfile = "hists/histMC_reweight.root", const char *outfile = "hists/hist-unfoldedMC.root", int nToys = 200)
 {
   TH1::SetDefaultSumw2();
   TH2::SetDefaultSumw2();
@@ -34,6 +38,7 @@ void unfoldClosure(int nIterations = 1, const char *mcfile = "hists/histMC_rewei
   TH1D *hTrue1D[cent_N];
   TH1D *hMeas1D[cent_N];
   TH1D *hUnfolded1D[cent_N];
+  TH1D *hUnfolded1D_dataStat[cent_N], *hUnfolded1D_respStat[cent_N];
 
   // for half closure
   TH2D *hTrue2DHalf[cent_N];
@@ -42,6 +47,7 @@ void unfoldClosure(int nIterations = 1, const char *mcfile = "hists/histMC_rewei
   TH1D *hTrue1DHalf[cent_N];
   TH1D *hMeas1DHalf[cent_N];
   TH1D *hUnfolded1DHalf[cent_N];
+  TH1D *hUnfolded1DHalf_dataStat[cent_N], *hUnfolded1DHalf_respStat[cent_N];
 
   TH3F *hUnfolded3D = (TH3F *)h_pt1pt2->Clone();
   hUnfolded3D->SetName("h_unfoldpt1pt2");
@@ -92,6 +98,21 @@ void unfoldClosure(int nIterations = 1, const char *mcfile = "hists/histMC_rewei
 
     hUnfolded1DHalf[ic] = (TH1D *)unfoldHalf[ic].Hunfold(RooUnfold::kErrors);
     hUnfolded1DHalf[ic]->SetName(Form("hUnfolded1DHalf_cent%d", ic));
+
+    // response-matrix stat (toys): pseudo-data-only errors kept in *_dataStat, toy part in *_respStat, total
+    // (quadrature) in the unfolded histograms. Full closure: same seeds as unfoldData.C; half: its own seeds.
+    hUnfolded1D_dataStat[ic] = (TH1D *)hUnfolded1D[ic]->Clone(Form("hUnfolded1D_dataStat_cent%d", ic));
+    hUnfolded1D_respStat[ic] = (TH1D *)hUnfolded1D[ic]->Clone(Form("hUnfolded1D_respStat_cent%d", ic));
+    hUnfolded1DHalf_dataStat[ic] = (TH1D *)hUnfolded1DHalf[ic]->Clone(Form("hUnfolded1DHalf_dataStat_cent%d", ic));
+    hUnfolded1DHalf_respStat[ic] = (TH1D *)hUnfolded1DHalf[ic]->Clone(Form("hUnfolded1DHalf_respStat_cent%d", ic));
+    for (TH1D *h : {hUnfolded1D_dataStat[ic], hUnfolded1D_respStat[ic], hUnfolded1DHalf_dataStat[ic], hUnfolded1DHalf_respStat[ic]})
+      h->SetDirectory(nullptr);
+    hUnfolded1D_respStat[ic]->Reset();
+    hUnfolded1DHalf_respStat[ic]->Reset();
+    addResponseToyErrors(response[ic], hMeas1D[ic], nIterations, nToys, 4357 + ic, hUnfolded1D[ic],
+                         hUnfolded1D_respStat[ic], Form("full_cent%d", ic));
+    addResponseToyErrors(responseHalf[ic], hMeas1DHalf[ic], nIterations, nToys, 8641 + ic, hUnfolded1DHalf[ic],
+                         hUnfolded1DHalf_respStat[ic], Form("half_cent%d", ic));
 
     // map back to 2D
     hUnfolded2D[ic] = (TH2D *)hTrue2D[ic]->Clone(Form("hUnfolded2D_cent%d", ic));
@@ -144,6 +165,8 @@ void unfoldClosure(int nIterations = 1, const char *mcfile = "hists/histMC_rewei
     hUnfolded2D[ic]->Write();
 
     hUnfolded1D[ic]->Write();
+    hUnfolded1D_dataStat[ic]->Write();
+    hUnfolded1D_respStat[ic]->Write();
     hTrue1D[ic]->Write();
     hMeas1D[ic]->Write();
 
@@ -152,6 +175,8 @@ void unfoldClosure(int nIterations = 1, const char *mcfile = "hists/histMC_rewei
     hUnfolded2DHalf[ic]->Write();
 
     hUnfolded1DHalf[ic]->Write();
+    hUnfolded1DHalf_dataStat[ic]->Write();
+    hUnfolded1DHalf_respStat[ic]->Write();
     hTrue1DHalf[ic]->Write();
     hMeas1DHalf[ic]->Write();
   }
